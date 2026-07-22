@@ -1,0 +1,117 @@
+# IOT-Node-Bedrock
+
+[繁體中文](README.zh-TW.md)
+
+A reusable Wi-Fi and device-monitoring foundation for ESP32 IoT products.
+
+IOT-Node-Bedrock is a foundation for products that use ESP32 as an IoT node. It provides the baseline every connected device needs—AP and STA mode configuration, first-use onboarding, fallback connectivity, persistent settings, and local device monitoring—so each product can extend it with its own sensors, controls, automation, and interface.
+
+The current development and release target is the **DFRobot FireBeetle 2 ESP32-C6**.
+
+## Why This Project
+
+Before an ESP32 can deliver its product-specific features, it needs a reliable way to get online, stay reachable, preserve network settings, and expose basic device status. Rebuilding those layers for every sensor, controller, gateway, or appliance wastes effort and produces inconsistent behavior.
+
+IOT-Node-Bedrock packages those shared needs into a reusable base platform. Start with its Wi-Fi modes, local management interface, REST API, serial console, and device monitoring, then build the hardware and software features that make your IoT product unique.
+
+## How It Feels to Use
+
+1. The ESP32 starts its own Wi-Fi network on first boot.
+2. The user connects from a phone or computer and opens the built-in interface.
+3. They scan for a nearby Wi-Fi network and enter the connection details.
+4. The new settings are applied immediately; if the connection fails, a fallback AP can keep the device reachable.
+
+For everyday use, network, hardware, and storage status remain visible without signing in. Authentication is requested only when someone enters the protected settings area.
+
+## Highlights
+
+- **Fully local**: Complete setup without a CDN, cloud account, or internet connection.
+- **No app required**: Use any modern browser on desktop or mobile.
+- **Friendly first-time setup**: A default AP, captive portal, and guided Wi-Fi flow lower the barrier for new users.
+- **Designed to stay reachable**: A fallback AP can preserve access when the STA connection fails or disconnects.
+- **More than Wi-Fi settings**: View device status, update the hostname, manage the administrator password, and perform a factory reset.
+- **Bilingual interface**: Switch instantly between English and Traditional Chinese.
+- **Built for integration**: The web UI, REST API, and serial console share the same behavior for easier customization and automation.
+- **Replaceable frontend**: The interface is bundled into the firmware image and can be replaced with your own branding, layout, and product features.
+
+## Who It Is For
+
+- Makers and product teams building ESP32 IoT devices that need reusable Wi-Fi configuration and basic monitoring.
+- Projects that do not want to build a separate mobile app for device setup.
+- Devices used at exhibitions, in classrooms, laboratories, or isolated networks.
+- Firmware developers who want to add their own sensors, controls, or product logic on top of a reusable connectivity foundation.
+- Applications managed through a REST API, AI agent, or automation tool.
+
+## Try the Demo
+
+The static demo uses simulated device data, so you can explore public status pages, authentication, Wi-Fi scanning, and every settings flow without an ESP32.
+
+```bash
+make build COMPONENT=demo
+python3 -m http.server 8000 --directory build/demo
+```
+
+Open [http://localhost:8000/](http://localhost:8000/) and use the following credentials to enter Settings:
+
+```text
+Username: admin
+Password: password
+```
+
+The repository also includes a GitHub Pages workflow. Select **GitHub Actions** under **Settings → Pages → Build and deployment → Source** to publish a shareable online demo.
+
+## Quick Start
+
+GNU Make, Python 3, and the PlatformIO CLI are required. Build the web interface, firmware, and flashable images with:
+
+```bash
+make build
+```
+
+Confirm the current port, then clean, rebuild, verify, and flash with one command:
+
+```bash
+pio device list
+make deploy PORT=/dev/ttyACM0
+```
+
+After flashing, connect to a Wi-Fi network named like `esp32-device-XXXX`, then open the captive portal or device AP address to begin setup.
+
+> Ports, pins, flash settings, and USB settings are board-specific. Check the official documentation for the target board before porting.
+
+## Make It Your Own
+
+This repository is both a complete application you can fork and a reusable ESP32 Wi-Fi foundation:
+
+- Start with the web assets in `data/` to change the look and branding.
+- Build product features on top of the existing authentication, configuration, and REST API foundation.
+- Connect directly to the REST API for automated management without a browser.
+
+Common development commands:
+
+```bash
+make build                       # Build the release
+make test                        # Build and run native tests
+make build COMPONENT=web         # Build only the processed embedded web input
+make build COMPONENT=demo        # Build only the static demo
+make build COMPONENT=esp         # Build only the ESP32 images
+make verify COMPONENT=release    # Verify the release artifacts
+make flash PORT=/dev/ttyACM0      # Flash existing verified artifacts
+```
+
+Artifacts are collected under `build/`:
+
+```text
+build/
+├── web/         Processed gzip input embedded into firmware
+├── demo/        Static demo backed by a mock API
+└── esp-image/   Firmware, partition images, and hash manifest
+```
+
+## Documentation
+
+Start with the [specification index](docs/SPEC_INDEX.md) for product behavior, frontend experience, REST API details, and engineering design. You do not need to understand the firmware internals just to try the project or customize its interface.
+
+## Before You Deploy
+
+This project is currently intended as a connectivity foundation for prototypes, controlled laboratories, and trusted local networks. It is not a hardened product ready for untrusted environments. Before a production launch, evaluate first-use authentication, HTTPS, login throttling, Secure Boot, Flash Encryption, and NVS Encryption for your threat model.

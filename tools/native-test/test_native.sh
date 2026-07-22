@@ -1,0 +1,527 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+project_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+build_dir="$project_dir/tmp/native-tests"
+pio_env="${PIO_ENV:-firebeetle2_esp32c6}"
+arduinojson_include="$project_dir/.pio/libdeps/$pio_env/ArduinoJson/src"
+
+if [[ ! -d "$arduinojson_include" ]]; then
+  echo "ArduinoJson headers are missing; run pio run -e $pio_env first." >&2
+  exit 1
+fi
+
+mkdir -p "$build_dir"
+
+g++ -std=c++17 -Wall -Wextra -Werror \
+  -I"$project_dir/tests/native/stubs" \
+  -I"$arduinojson_include" \
+  -I"$project_dir/src" \
+  "$project_dir/tests/native/ApiValidationTest.cpp" \
+  "$project_dir/src/api/shared/ApiTypes.cpp" \
+  "$project_dir/src/api/shared/ApiResponse.cpp" \
+  "$project_dir/src/api/shared/JsonReader.cpp" \
+  "$project_dir/src/modules/http/HttpJsonBody.cpp" \
+  "$project_dir/src/api/wifi/WifiPayload.cpp" \
+  "$project_dir/src/modules/config/model/DeviceConfig.cpp" \
+  "$project_dir/src/modules/config/model/DeviceConfigValidation.cpp" \
+  "$project_dir/src/modules/config/model/StrictIpv4.cpp" \
+  -o "$build_dir/api-validation-test"
+
+"$build_dir/api-validation-test"
+
+g++ -std=c++17 -Wall -Wextra -Werror \
+  -I"$project_dir/tests/native/stubs" \
+  -I"$project_dir/src" \
+  "$project_dir/tests/native/UserDataPolicyTest.cpp" \
+  "$project_dir/src/modules/storage/UserFilePolicy.cpp" \
+  "$project_dir/src/modules/storage/UserDataPath.cpp" \
+  -o "$build_dir/userdata-policy-test"
+
+"$build_dir/userdata-policy-test"
+
+g++ -std=c++17 -Wall -Wextra -Werror \
+  -I"$project_dir/tests/native/stubs" \
+  -I"$arduinojson_include" \
+  -I"$project_dir/src" \
+  "$project_dir/tests/native/ConfigStagingTest.cpp" \
+  "$project_dir/src/modules/console/ConfigStaging.cpp" \
+  "$project_dir/src/modules/config/model/DeviceConfig.cpp" \
+  "$project_dir/src/modules/config/model/DeviceConfigValidation.cpp" \
+  "$project_dir/src/modules/config/model/StrictIpv4.cpp" \
+  -o "$build_dir/config-staging-test"
+
+"$build_dir/config-staging-test"
+
+g++ -std=c++17 -Wall -Wextra -Werror \
+  -I"$project_dir/tests/native/endpoint_stubs" \
+  -I"$project_dir/tests/native/stubs" \
+  -I"$arduinojson_include" \
+  -I"$project_dir/src" \
+  "$project_dir/tests/native/UserFileEndpointTest.cpp" \
+  "$project_dir/src/api/storage/UserFileEndpoints.cpp" \
+  "$project_dir/src/modules/storage/UserFilePolicy.cpp" \
+  "$project_dir/src/api/shared/ApiTypes.cpp" \
+  "$project_dir/src/api/shared/ApiResponse.cpp" \
+  -o "$build_dir/user-file-endpoint-test"
+
+"$build_dir/user-file-endpoint-test"
+
+g++ -std=c++17 -Wall -Wextra -Werror \
+  -I"$project_dir/tests/native/endpoint_stubs" \
+  -I"$project_dir/tests/native/stubs" \
+  -I"$arduinojson_include" \
+  -I"$project_dir/src" \
+  "$project_dir/tests/native/EndpointFailurePathTest.cpp" \
+  "$project_dir/src/api/auth/AuthEndpoints.cpp" \
+  "$project_dir/src/api/storage/StorageEndpoints.cpp" \
+  "$project_dir/src/api/system/SystemEndpoints.cpp" \
+  "$project_dir/src/api/wifi/WifiEndpoints.cpp" \
+  "$project_dir/src/api/wifi/WifiPayload.cpp" \
+  "$project_dir/src/api/shared/ApiTypes.cpp" \
+  "$project_dir/src/api/shared/ApiResponse.cpp" \
+  "$project_dir/src/api/shared/JsonReader.cpp" \
+  "$project_dir/src/modules/config/model/DeviceConfig.cpp" \
+  "$project_dir/src/modules/config/model/DeviceConfigValidation.cpp" \
+  "$project_dir/src/modules/config/model/StrictIpv4.cpp" \
+  -o "$build_dir/endpoint-failure-path-test"
+
+"$build_dir/endpoint-failure-path-test"
+
+python3 - "$project_dir" <<'PY'
+import pathlib
+import re
+import sys
+
+project = pathlib.Path(sys.argv[1])
+router = (project / "src/api/ApiRouter.cpp").read_text()
+server = (project / "src/modules/http/ApiServer.cpp").read_text()
+wifi_manager = (project / "src/modules/wifi/WifiManager.cpp").read_text()
+
+router_routes = {
+    (method.upper(), path)
+    for method, path in re.findall(
+        r'request\.matches\(Api::Method::(Get|Post|Put|Delete),\s*"([^"]+)"\)',
+        router,
+    )
+}
+server_routes = {
+    (method, path)
+    for path, method in re.findall(
+        r'server_\.on\("([^"]+)",\s*HTTP_(GET|POST|PUT|DELETE)',
+        server,
+    )
+    if path.startswith("/api/") or path == "/api/auth" or path == "/api/wifi" or path == "/api/system"
+}
+server_routes.update({
+    (method, path)
+    for path, method in re.findall(
+        r'server_\.on\(AsyncURIMatcher::exact\("([^"]+)"\),\s*HTTP_(GET|POST|PUT|DELETE)',
+        server,
+    )
+})
+
+if router_routes != server_routes:
+    print("Router/HTTP route mismatch", file=sys.stderr)
+    print("Only in router:", sorted(router_routes - server_routes), file=sys.stderr)
+    print("Only in HTTP server:", sorted(server_routes - router_routes), file=sys.stderr)
+    raise SystemExit(1)
+if len(router_routes) != 20:
+    print(f"Expected 20 exact API routes, found {len(router_routes)}", file=sys.stderr)
+    raise SystemExit(1)
+
+dynamic_file_routes = {
+    method
+    for method in re.findall(
+        r'server_\.on\(AsyncURIMatcher::dir\("/api/storage/files"\),\s*HTTP_(GET|PUT|DELETE)',
+        server,
+    )
+}
+if dynamic_file_routes != {"GET", "PUT", "DELETE"}:
+    print("HTTP server is missing dynamic user-file methods", file=sys.stderr)
+    raise SystemExit(1)
+for required in (
+    "fileNameFromPath(request.path",
+    "request.method == Api::Method::Get || request.method == Api::Method::Put",
+    "request.method == Api::Method::Delete",
+    "prepareFileUpload",
+    "prepareFileDownload",
+):
+    if required not in router:
+        print(f"API router is missing dynamic user-file handling: {required}", file=sys.stderr)
+        raise SystemExit(1)
+if 'AsyncURIMatcher::exact("/api/storage")' not in server:
+    print("Parent storage GET route must be exact so it cannot shadow file downloads", file=sys.stderr)
+    raise SystemExit(1)
+
+print("API Router/HTTP route parity tests passed")
+
+sta_timeout = wifi_manager[
+    wifi_manager.index("if (current.staState == WifiLinkState::Connecting)") :
+    wifi_manager.index("const bool changed = current.staState", wifi_manager.index("if (current.staState == WifiLinkState::Connecting)"))
+]
+if "WiFi.disconnectAsync(false, false)" not in sta_timeout:
+    print("STA timeout must stop the driver connection attempt before publishing failed", file=sys.stderr)
+    raise SystemExit(1)
+if not sta_timeout.index("WiFi.disconnectAsync(false, false)") < sta_timeout.index("current.staState = WifiLinkState::Failed"):
+    print("STA timeout publishes failed before stopping the driver connection attempt", file=sys.stderr)
+    raise SystemExit(1)
+
+if "#include <AsyncJson.h>" in server or "JsonVariant &json" in server:
+    print("HTTP API routes still delegate parsing to AsyncJson", file=sys.stderr)
+    raise SystemExit(1)
+for required in ("payload_too_large", "invalid_json", "HttpJsonBody::parse"):
+    if required not in (server + (project / "src/modules/http/HttpJsonBody.cpp").read_text()):
+        print(f"HTTP JSON adapter is missing {required}", file=sys.stderr)
+        raise SystemExit(1)
+
+for required in (
+    "WiFi.softAPConfig(localIp, localIp, netmask, IPAddress(), localIp)",
+    "WiFi.AP.enableDhcpCaptivePortal()",
+):
+    if required not in wifi_manager:
+        print(f"SoftAP captive DHCP setup is missing: {required}", file=sys.stderr)
+        raise SystemExit(1)
+if "request->client()->localIP() == status.apIp" not in server:
+    print("Captive redirect must be limited to requests arriving on the AP interface", file=sys.stderr)
+    raise SystemExit(1)
+
+scheduler = (project / "src/modules/runtime/RuntimeActionScheduler.cpp").read_text()
+if "xQueue" in scheduler or "command queue is full" in scheduler:
+    print("Runtime actions must coalesce instead of using a fallible FIFO", file=sys.stderr)
+    raise SystemExit(1)
+for required in ("commitVerifiedWifiConnection", "prepareTestCommit", "configService_->commit", "finishTestCommit"):
+    if required not in scheduler:
+        print(f"Runtime must internally persist verified Wi-Fi credentials: {required}", file=sys.stderr)
+        raise SystemExit(1)
+
+wifi_endpoints = (project / "src/api/wifi/WifiEndpoints.cpp").read_text()
+wifi_update = wifi_endpoints[ wifi_endpoints.index("Api::Response WifiEndpoints::update") : wifi_endpoints.index("Api::Response WifiEndpoints::reconnect") ]
+if not wifi_update.index("runtime_->ready()") < wifi_update.index("configService_->commit") < wifi_update.index("scheduleWifiApply"):
+    print("Wi-Fi update must preflight runtime before commit and schedule after commit", file=sys.stderr)
+    raise SystemExit(1)
+
+system_endpoints = (project / "src/api/system/SystemEndpoints.cpp").read_text()
+system_update = system_endpoints[ system_endpoints.index("Api::Response SystemEndpoints::update") : system_endpoints.index("Api::Response SystemEndpoints::reset") ]
+system_reset = system_endpoints[system_endpoints.index("Api::Response SystemEndpoints::reset") :]
+if not system_update.index("runtime_->ready()") < system_update.index("configService_->commit") < system_update.index("scheduleWifiApply"):
+    print("System update must preflight runtime before commit and schedule after commit", file=sys.stderr)
+    raise SystemExit(1)
+
+auth_endpoints = (project / "src/api/auth/AuthEndpoints.cpp").read_text()
+password_update = auth_endpoints[auth_endpoints.index("Api::Response AuthEndpoints::updatePassword") :]
+if not password_update.index("runtime_->ready()") < password_update.index("configService_->commit") < password_update.index("invalidateSession") < password_update.index("scheduleWifiApply"):
+    print("Password update must preflight AP apply before commit and invalidate after commit", file=sys.stderr)
+    raise SystemExit(1)
+if not system_reset.index("runtime_->ready()") < system_reset.index("storageLifecycle_->requestReset") < system_reset.index("scheduleSystemReset"):
+    print("Reset must guarantee restart before persisting reset intent", file=sys.stderr)
+    raise SystemExit(1)
+
+console = (project / "src/modules/console/ConsoleShell.cpp").read_text()
+if 'Api::problem(400, "invalid_json", "invalid JSON body")' not in console:
+    print("Serial malformed JSON must return invalid_json", file=sys.stderr)
+    raise SystemExit(1)
+
+web_tool = (project / "tools/web-build/build_web.py").read_text()
+release_tool = (project / "tools/release-build/build_release.py").read_text()
+makefile = (project / "Makefile").read_text()
+if (project / "tools/demo-build").exists():
+    print("Demo frontend output must be owned by tools/web-build", file=sys.stderr)
+    raise SystemExit(1)
+if "DEMO_TOOL" in makefile:
+    print("Makefile must not define a separate demo build tool", file=sys.stderr)
+    raise SystemExit(1)
+for required in (
+    'choices=("web", "demo")',
+    "def build_demo()",
+    "def verify_demo()",
+    "def clean_demo()",
+):
+    if required not in web_tool:
+        print(f"Web build tool is missing demo target support: {required}", file=sys.stderr)
+        raise SystemExit(1)
+for forbidden in ("SOURCE_DATA", "PREVIEW_SCRIPT", "def build_web", "def verify_web"):
+    if forbidden in release_tool:
+        print(f"ESP release tool still owns frontend concern: {forbidden}", file=sys.stderr)
+        raise SystemExit(1)
+for forbidden in ("IMAGE_OUTPUT", "esp-image", "platformio_core_dir", "def flash_release"):
+    if forbidden in web_tool:
+        print(f"Web build tool still owns ESP concern: {forbidden}", file=sys.stderr)
+        raise SystemExit(1)
+for required in ("$(WEB_TOOL) build", "$(WEB_TOOL) verify", "$(RELEASE_TOOL) build"):
+    if required not in makefile:
+        print(f"Makefile is missing split build orchestration: {required}", file=sys.stderr)
+        raise SystemExit(1)
+for required in (
+    "$(WEB_TOOL) build --target demo",
+    "$(WEB_TOOL) verify --target demo",
+    "$(WEB_TOOL) clean --target demo",
+):
+    if required not in makefile:
+        print(f"Makefile is missing merged demo orchestration: {required}", file=sys.stderr)
+        raise SystemExit(1)
+for required in (
+    "build: COMPONENT ?= release",
+    "verify: COMPONENT ?= release",
+    "clean: COMPONENT ?= all",
+    "Invalid COMPONENT",
+):
+    if required not in makefile:
+        print(f"Makefile is missing parameterized component handling: {required}", file=sys.stderr)
+        raise SystemExit(1)
+for removed_target in (
+    "build-web",
+    "verify-web",
+    "build-demo",
+    "verify-demo",
+    "build-esp",
+    "verify-esp",
+    "verify-build",
+    "clean-web",
+    "clean-demo",
+    "clean-esp",
+):
+    if f"\n{removed_target}:" in makefile:
+        print(f"Makefile still exposes redundant target: {removed_target}", file=sys.stderr)
+        raise SystemExit(1)
+
+deploy_start = makefile.index("\ndeploy:")
+deploy_end = makefile.index("\nflash:", deploy_start)
+deploy_recipe = makefile[deploy_start:deploy_end]
+for required in ('PORT is required', '$(MAKE) clean', '$(MAKE) build', '$(MAKE) flash PORT="$(PORT)"'):
+    if required not in deploy_recipe:
+        print(f"Deploy target is missing required step: {required}", file=sys.stderr)
+        raise SystemExit(1)
+if not deploy_recipe.index('PORT is required') < deploy_recipe.index('$(MAKE) clean') < deploy_recipe.index('$(MAKE) build') < deploy_recipe.index('$(MAKE) flash'):
+    print("Deploy target must validate PORT before clean, build, and flash", file=sys.stderr)
+    raise SystemExit(1)
+
+network_view = (project / "data/assets/js/pages/network.js").read_text()
+for state in ("connecting", "connected", "starting", "active", "failed", "disabled"):
+    if f"'{state}'" not in network_view:
+        print(f"Network view is missing runtime state {state}", file=sys.stderr)
+        raise SystemExit(1)
+if "sta.state === 'connected'" not in network_view or "ap.state === 'active'" not in network_view:
+    print("Active interface count must use terminal runtime states", file=sys.stderr)
+    raise SystemExit(1)
+
+auth_module = (project / "data/assets/js/modules/auth.js").read_text()
+login_handler = auth_module[auth_module.index("async function login(") : auth_module.index("async function changePassword")]
+if "error.code === 'unauthorized'" not in auth_module or "t('invalidAdminPassword')" not in auth_module:
+    print("Login unauthorized errors must use the localized credential message", file=sys.stderr)
+    raise SystemExit(1)
+if "setNotice(error.message" in login_handler:
+    print("Login handler must not display the raw API credential message", file=sys.stderr)
+    raise SystemExit(1)
+
+admin_password_pattern = r"^[A-Za-z0-9!@#$%^&*()_+=.,:?-]{8,63}$"
+if f"const ADMIN_PASSWORD_PATTERN = /{admin_password_pattern}/;" not in auth_module:
+    print("Admin password form is missing the frontend symbol allowlist", file=sys.stderr)
+    raise SystemExit(1)
+compiled_admin_password = re.compile(admin_password_pattern)
+for allowed_password in ("Admin123", "A1!@#$%^", "Z9&*()-_", "Safe1=+.,:?", "a" * 63):
+    if not compiled_admin_password.fullmatch(allowed_password):
+        print(f"Admin password allowlist rejects allowed input: {allowed_password}", file=sys.stderr)
+        raise SystemExit(1)
+for forbidden_password in ("Admin 123", r"Admin\123", 'Admin"123', "Admin/123", "Admin`123", "短密碼A123"):
+    if compiled_admin_password.fullmatch(forbidden_password):
+        print(f"Admin password allowlist accepts forbidden input: {forbidden_password}", file=sys.stderr)
+        raise SystemExit(1)
+
+settings_page = (project / "data/assets/js/pages/settings.js").read_text()
+if "pattern: ADMIN_PATTERN" not in settings_page or settings_page.count("adminPasswordField(") != 3:
+    print("Both admin password inputs must use the HTML allowlist", file=sys.stderr)
+    raise SystemExit(1)
+
+dom_helpers = (project / "data/assets/js/core/dom.js").read_text()
+for required in (
+    "function setTransientNotice(",
+    "window.clearTimeout(globalNoticeTimer)",
+    "generation === globalNoticeGeneration",
+):
+    if required not in dom_helpers:
+        print(f"Global transient notice protection is missing: {required}", file=sys.stderr)
+        raise SystemExit(1)
+
+hardware_page = (project / "data/assets/js/pages/hardware.js").read_text()
+for required in (
+    "state.storage.app",
+    "firmware_image_bytes",
+    "frontend_payload_bytes",
+    "fixed_regions",
+    "bootloader_reserved_bytes",
+    "partition_table_bytes",
+    "state.storage.user",
+    "max_upload_bytes",
+    "user_nvs",
+    "reserved_bytes",
+    "flash.partitions",
+    "firmwareAvailableSpace",
+):
+    if required not in hardware_page:
+        print(f"Hardware storage view is missing the flash/storage contract: {required}", file=sys.stderr)
+        raise SystemExit(1)
+for legacy in ("storage.areas", "storageArea(", "system_assets"):
+    if legacy in hardware_page:
+        print(f"Hardware storage view still reads the standalone-assets contract: {legacy}", file=sys.stderr)
+        raise SystemExit(1)
+for disclaimer in ("systemStorageDescription", "not an upload quota", "不代表檔案上傳配額"):
+    if disclaimer in hardware_page:
+        print(f"Hardware storage view must not show a capacity disclaimer: {disclaimer}", file=sys.stderr)
+        raise SystemExit(1)
+
+wifi_module = (project / "data/assets/js/modules/wifi/controller.js").read_text()
+scan_handler = wifi_module[wifi_module.index("async function scanWifi") : wifi_module.index("function selectScannedNetwork")]
+if "setTransientNotice(t('scanComplete'))" not in scan_handler:
+    print("Successful Wi-Fi scan notice must auto-dismiss", file=sys.stderr)
+    raise SystemExit(1)
+if "error.code === 'wifi_scan_busy' || error.code === 'wifi_connect_busy'" not in scan_handler:
+    print("Retryable Wi-Fi scan busy errors must use localized frontend feedback", file=sys.stderr)
+    raise SystemExit(1)
+if "setTransientNotice(t('wifiConnectionReady'))" not in wifi_module or "setNotice(t('wifiApplyFailed'), true)" not in wifi_module:
+    print("Wi-Fi connection success/error notices have incorrect behavior", file=sys.stderr)
+    raise SystemExit(1)
+
+wifi_resources = (project / "data/assets/js/core/api/resources.js").read_text()
+if "update: (body) => api('/api/wifi', { method: 'PUT', body })" not in wifi_resources:
+    print("Frontend Wi-Fi update resource is missing", file=sys.stderr)
+    raise SystemExit(1)
+save_handler = wifi_module[wifi_module.index("async function saveWifi") : wifi_module.index("function openScanDialog")]
+for required in ("resources.wifi.update(payload)", "retryWifiStatus(payload.mode)"):
+    if required not in save_handler:
+        print(f"Frontend Wi-Fi update flow is missing: {required}", file=sys.stderr)
+        raise SystemExit(1)
+if not save_handler.index("resources.wifi.update(payload)") < save_handler.index("retryWifiStatus(payload.mode)"):
+    print("Frontend must persist Wi-Fi before polling runtime status", file=sys.stderr)
+    raise SystemExit(1)
+if "/api/wifi/test" in wifi_resources or "commitTest" in wifi_resources:
+    print("Frontend must not expose Wi-Fi test/commit resources", file=sys.stderr)
+    raise SystemExit(1)
+
+mock_api = (project / "data/assets/js/preview/mockApi.js").read_text()
+for required in (
+    "frontend_bundled: true",
+    "firmware_image_bytes: 1257440",
+    "frontend_payload_bytes: 39189",
+    "bootloader_reserved_bytes: 32768",
+    "partition_table_bytes: 4096",
+    "id: 'userdata'",
+    "id: 'user_nvs'",
+    "max_upload_bytes: 1605632",
+    "reserved_bytes: 65536",
+    "allocation_unit_bytes: 4096",
+):
+    if required not in mock_api:
+        print(f"Preview storage mock is missing the bundled storage contract: {required}", file=sys.stderr)
+        raise SystemExit(1)
+
+partition_table = (project / "partitions.csv").read_text()
+for required in (
+    "app0,     app,  ota_0,   0x10000, 0x1F0000,",
+    "userdata, data, spiffs,  0x200000,0x1E8000,",
+    "user_nvs, data, nvs,     0x3E8000,0x8000,",
+):
+    if required not in partition_table:
+        print(f"Partition table is missing the bundled-app storage layout: {required}", file=sys.stderr)
+        raise SystemExit(1)
+if "spiffs,   data, spiffs" in partition_table:
+    print("Partition table still reserves a standalone frontend filesystem", file=sys.stderr)
+    raise SystemExit(1)
+platformio = (project / "platformio.ini").read_text()
+for required in (
+    "board_build.partitions = partitions.csv",
+    "-I build/esp-generated",
+):
+    if required not in platformio:
+        print(f"PlatformIO storage layout is missing: {required}", file=sys.stderr)
+        raise SystemExit(1)
+
+release_builder = (project / "tools/release-build/build_release.py").read_text()
+for required in (
+    "generate_embedded_web_header()",
+    '"frontend_delivery": "embedded"',
+    '"app_available_size"',
+    "APP_SIZE = 0x1F0000",
+    "USER_DATA_SIZE = 0x1E8000",
+    "USER_NVS_SIZE = 0x8000",
+    'find_named_partition(partitions, "userdata")',
+    'find_named_partition(partitions, "user_nvs")',
+    '"user_data_reserve_bytes": 64 * 1024',
+    "release image would overwrite user data",
+    "release image would overwrite user settings",
+    "release must not contain a standalone frontend filesystem",
+):
+    if required not in release_builder:
+        print(f"Release builder does not protect user data: {required}", file=sys.stderr)
+        raise SystemExit(1)
+
+user_storage_header = (project / "src/modules/storage/UserDataStorage.h").read_text()
+for required in (
+    "kAllocationUnitBytes = 4096",
+    "kReserveBytes = 64 * 1024",
+):
+    if required not in user_storage_header:
+        print(f"User storage policy drifted from the API/release contract: {required}", file=sys.stderr)
+        raise SystemExit(1)
+
+preferences_store = (project / "src/modules/config/storage/PreferencesConfigStore.cpp").read_text()
+if 'constexpr const char *kPartitionLabel = "user_nvs";' not in preferences_store or \
+        preferences_store.count("kPartitionLabel))") < 4:
+    print("User settings are not isolated in the user_nvs partition", file=sys.stderr)
+    raise SystemExit(1)
+for required in (
+    "nvs_flash_init_partition(kPartitionLabel)",
+    "ESP_ERR_NVS_NOT_FOUND",
+    "NamespaceState::Missing",
+):
+    if required not in preferences_store:
+        print(f"Blank user_nvs is not distinguished from a storage failure: {required}", file=sys.stderr)
+        raise SystemExit(1)
+
+storage_lifecycle = (project / "src/modules/storage/StorageLifecycle.cpp").read_text()
+for required in (
+    'constexpr const char *kSystemNvsPartition = "nvs";',
+    'constexpr const char *kUserNvsInitializedKey = "user_nvs_init";',
+    'constexpr const char *kUserDataInitializedKey = "userdata_init";',
+    'constexpr const char *kResetPendingKey = "reset_pending";',
+    'nvs_flash_erase_partition(kUserNvsPartition)',
+):
+    if required not in storage_lifecycle:
+        print(f"Storage lifecycle metadata/reset behavior is missing: {required}", file=sys.stderr)
+        raise SystemExit(1)
+for route in ("POST /api/wifi/connect", "GET /api/wifi/connect"):
+    if route not in mock_api:
+        print(f"Preview mock is missing Wi-Fi connect route: {route}", file=sys.stderr)
+        raise SystemExit(1)
+for route in (
+    "POST /api/system/reset",
+    "POST /api/system/reset/settings",
+    "POST /api/system/reset/data",
+):
+    if route not in mock_api:
+        print(f"Preview mock is missing reset route: {route}", file=sys.stderr)
+        raise SystemExit(1)
+if "/api/wifi/test" in mock_api or "/commit" in mock_api:
+    print("Preview mock must not expose Wi-Fi test/commit routes", file=sys.stderr)
+    raise SystemExit(1)
+if "code: 'wifi_scan_busy', retry_after_seconds: 1" not in mock_api:
+    print("Preview scan must mirror the retryable persisted STA connecting response", file=sys.stderr)
+    raise SystemExit(1)
+
+system_module = (project / "data/assets/js/modules/system.js").read_text()
+if "setTransientNotice(t('systemSaved'))" not in system_module or "setNotice(t('restarting'))" not in system_module:
+    print("System success and restart notices have incorrect dismissal behavior", file=sys.stderr)
+    raise SystemExit(1)
+
+main_entry = (project / "data/assets/js/main.js").read_text()
+if "setTransientNotice(t('ready'))" not in main_entry or "refreshNoticeTimer" in main_entry:
+    print("Refresh completion must use the shared transient notice helper", file=sys.stderr)
+    raise SystemExit(1)
+
+zh_messages = (project / "data/assets/js/i18n/zh-Hant.js").read_text()
+if "invalidAdminPassword: '管理員密碼不正確，請再試一次。'" not in zh_messages:
+    print("Traditional Chinese login credential translation is missing", file=sys.stderr)
+    raise SystemExit(1)
+
+print("Release blocker source-contract checks passed")
+PY

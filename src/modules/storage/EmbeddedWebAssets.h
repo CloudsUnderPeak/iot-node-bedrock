@@ -1,0 +1,25 @@
+#pragma once
+
+#include <Arduino.h>
+
+#include "../../core/Result.h"
+
+struct EmbeddedWebAsset {
+  const char *path = nullptr;
+  const char *contentType = nullptr;
+  const uint8_t *bytes = nullptr;
+  size_t size = 0;
+};
+
+// Provides the processed gzip-only frontend compiled into the application image.
+class EmbeddedWebAssets {
+ public:
+  Result begin();
+  bool ready() const;
+  const EmbeddedWebAsset *find(const char *path) const;
+  size_t count() const;
+  size_t payloadBytes() const;
+
+ private:
+  bool ready_ = false;
+};

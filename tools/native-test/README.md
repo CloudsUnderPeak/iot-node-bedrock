@@ -1,0 +1,35 @@
+# Native test
+
+`test_native.sh` uses the host `g++` compiler to build firmware logic that can run without an ESP32. No development board is required.
+
+## Test coverage
+
+- IPv4, configuration field, and cross-field validation
+- API enums, JSON payloads, response serialization, and error field paths
+- HTTP JSON content type, empty/malformed body, and payload-size error contract
+- User-file filename, MIME, strict size, byte Range, cursor, and console path policies
+- Typed console config staging, overlay, group/key revert, and secret replacement behavior
+- User-file list query, response ownership, upload/delete shape, and storage error mapping
+- Actual Auth/System/Wi-Fi endpoint failure paths with fake config, auth, Wi-Fi, and runtime dependencies
+- Exact/dynamic route parity between `ApiRouter` and HTTP registrations, including parent-route shadow protection
+
+## Requirements
+
+- `g++`, Python 3, and PlatformIO
+- ArduinoJson headers in `.pio/`; run a firmware build first if the dependencies have not been installed
+
+## Usage
+
+Run from the project root:
+
+```bash
+tools/native-test/test_native.sh
+```
+
+使用非預設 PlatformIO environment 時，傳入相同名稱以讀取對應 ArduinoJson headers：
+
+```bash
+PIO_ENV=<environment> tools/native-test/test_native.sh
+```
+
+Build artifacts are written to the ignored `tmp/native-tests/` directory. The test does not modify the firmware or product specifications.

@@ -1,0 +1,142 @@
+# Technical Specification
+
+本文件定義 `data/` 以外的 firmware 程式組織與工程約束。產品可觀察行為以 [SPEC_BEHAVIOR.md](SPEC_BEHAVIOR.md) 為準，對外 API contract 以 [SPEC_API_REFERENCE.md](SPEC_API_REFERENCE.md) 為準。
+
+## 程式進入點與執行流程
+
+- `main.cpp` 是唯一 composition root，直接擁有具體 service、Arduino `setup()`／`loop()`、boot order 與每個 tick 的 poll order。
+- 只供 `main.cpp` 使用的 service instances、readiness flags 與 log helper 放 anonymous namespace，不另外建立只有一個使用者的 `FirmwareApp` wrapper。
+- Poll 順序固定為 runtime command、Wi-Fi state、網路服務同步、captive DNS、console、heartbeat。
+- 不建立 service locator、通用 application framework 或為單一實作額外增加 interface。
+
+```text
+HTTP ──┐
+       ├─> ApiRouter ─> URL-matched Endpoints ─> ConfigService / AuthService
+Serial ┘                          │
+                                 └─> RuntimeActionScheduler coalesced actions
+                                                   │
+Arduino loop <─────────────────────────────────────┘
+     ├─> WifiManager state machine
+     ├─> mDNS / captive DNS
+     └─> console / heartbeat
+```
+
+## 模組責任
+
+| 模組 | 責任 |
+| --- | --- |
+| `src/main.cpp` | Service 組裝、boot、主迴圈順序與服務健康 log；不實作 feature business rule。 |
+| `api/ApiRouter.*` | 在單一檔案直接列出 method、完整 URL、auth 與 endpoint 呼叫。 |
+| `api/shared/*` | Transport-neutral types、response/JSON serialization 與 JSON reader。 |
+| `api/alive/*` | `GET /api/alive`。 |
+| `api/device/*` | `GET /api/device`。 |
+| `api/storage/*` | `GET /api/storage` 與 user-file list／delete response mapping。 |
+| `api/auth/*` | `/api/auth` 與 `/api/auth/*` endpoints。 |
+| `api/system/*` | `/api/system` 與 `/api/system/*` endpoints。 |
+| `api/wifi/*` | `/api/wifi`、`/api/wifi/*` endpoints 與 typed payload mapping。 |
+| `modules/runtime/RuntimeActionScheduler.*` | 接收跨 task command，由 loop 唯一執行 Wi-Fi apply 或 restart。 |
+| `modules/config/ConfigService.*` | active config 的唯一 owner；提供同步 snapshot、validated commit 與 reset。 |
+| `modules/config/model/*` | Config type、factory defaults、scalar/cross-field validation 與 IPv4 計算。 |
+| `modules/config/storage/*` | NVS schema、雙 slot 儲存、read-back verification 與 active slot commit。 |
+| `modules/wifi/WifiManager.*` | non-blocking STA/AP runtime state machine、單一 RAM STA connection transaction 與同步 status snapshot。 |
+| `modules/wifi/WifiScanner.*` | scan busy/cooldown、RSSI 門檻、排序、top 20 與 encryption mapping 的唯一 owner。 |
+| `modules/wifi/WifiRadio.*` | HTTP/loop task 對 Arduino Wi-Fi driver 的共用 mutex。 |
+| `modules/http/*` | HTTP transport、static assets 與 response send adapter。 |
+| `modules/storage/EmbeddedWebAssets.*` | 查找 release build 編譯進 app image 的 gzip 前端資產與 payload 大小。 |
+| `modules/storage/FlashStorage.*` | 讀取實際 flash partition table、running app image 大小與 app 剩餘容量。 |
+| `modules/storage/UserDataStorage.*` | 獨立 user-data LittleFS、stable capacity、single-operation gate，以及 upload／download／list／delete／inspection sessions。 |
+| `modules/storage/UserDataPath.*` | Console userdata path normalization；不接受 parent traversal、shell／glob 字元或截斷。 |
+| `modules/storage/UserFilePolicy.*` | User-file 公開檔名、MIME、strict size、single Range 與 opaque cursor 的 pure policy。 |
+| `modules/storage/StorageLifecycle.*` | 預設 NVS 中的獨立 partition 初始化旗標、reset intent 與 early-boot erase／format 協調。 |
+| `modules/storage/StorageCapacity.h` | User upload quota 的 value／保留量／對齊計算。 |
+| `modules/console/*` | Human diagnostics、userdata inspection、typed config staging／commit 與 REST-equivalent `api ...` serial adapter。 |
+
+## API 與 transport 邊界
+
+- HTTP 與 serial 對相同 method/path/body 共用 `ApiRouter`，不得各自實作 business rule。
+- `ApiRouter.cpp` 是 URL 到 endpoint 的唯一可讀入口；不得再加入 Action enum → switch 的第二段轉送。
+- 受保護 URL 在 Router 的對應 branch 明確呼叫 `authorized()`，權限與 URL/handler 放在一起閱讀。
+- Resource API 可同步持久化設定，但 Wi-Fi、mDNS、captive DNS 與 restart side effect 只能送入 runtime scheduler。
+- 需要 runtime side effect 的 persisted update 必須先確認 scheduler ready，再 commit，最後排程；scheduler 在 ready 後不得拒絕 action，避免已持久化卻回傳完整失敗。
+- HTTP adapter 只解析 transport 資料並送 response；Console 不依賴 HTTP helper。
+- Raw file body 是 transport-specific streaming 例外：HTTP adapter 將 bytes 以 bounded chunk 交給 Router session API；serial adapter 只支援 JSON file list／delete，raw GET／PUT 回 `415 unsupported_transport`。
+- REST response 使用結構化 JSON；若必須手工產生 JSON 字串，只能經過 `ApiResponse` 的完整 escape。
+- 本專案不維護 API 版本或舊 payload 相容層。Contract 改動直接更新現行 resource、API reference、native test 與同一版本的 client。
+
+### 新增 API resource
+
+1. 先確認 behavior，並在 `SPEC_API_REFERENCE.md` 定義 method、path、auth、payload 與錯誤。
+2. 在 `ApiRouter.cpp` 加入 method、完整 URL、auth check 與 endpoint call。
+3. 依 `/api/<segment>` 在同名目錄的 `*Endpoints` decode 並建立 response；共用 domain 行為放 service。
+4. Runtime side effect 排入 scheduler，不在 HTTP callback 或 resource handler 直接執行。
+5. HTTP 註冊 route；serial adapter不需增加同義 business command。
+6. 執行 native test、firmware build；有 runtime/hardware 變更時再做實板驗證。
+
+## Storage resource
+
+- `/api/storage` 回傳 `flash`、`app`、`user`；endpoint 擁有對外 JSON shape。Flash snapshot 列出 bootloader／partition table 固定區域及實際 partition offset／size，app snapshot 使用 running partition 與 `ESP.getSketchSize()`，user capacity 來自同一次 filesystem snapshot。
+- `app0` 固定為 `0x10000`–`0x200000`，大小 1984 KiB。`build/web/` 的 gzip-only 前端由 release tool 產生 C++ byte table並編譯進 firmware；release 不建立獨立 frontend filesystem image。`app.capacity.firmware_image_bytes` 已包含 `frontend_payload_bytes`，`available_bytes` 是 app partition 尚可供整包 firmware build 使用的位元組數。
+- `userdata` physical partition 固定為 `0x200000`–`0x3e8000`，大小 1952 KiB，使用 LittleFS-compatible `spiffs` subtype。對外 quota 從 raw total/free 各扣除 64 KiB reserve，再向下對齊 4 KiB allocation unit；`available_bytes` 與 `max_upload_bytes` 使用同一值，表示當下可接受的單一新檔 payload 上限。
+- `user_nvs` 固定為 `0x3e8000`–`0x3f0000`，大小 32 KiB。`PreferencesConfigStore` 的 `devcfg_a`、`devcfg_b`、`devcfg_meta`／legacy namespace 都明確指定此 partition；前端 20 KiB 預設 `nvs` 除 ESP32 系統與 PHY 資料外，另以 `storage_meta` namespace 保存本專案的三個 storage lifecycle key，reset API 不得 erase 該 partition。
+- `UserDataStorage` 是所有 user volume handle 的唯一 owner。Binary semaphore 形成 HTTP upload／download／list／delete 與 console `ls`／`stat` 共用的 non-blocking single-operation gate；busy 立即返回，不跨 callback 持有 mutex，也不允許第二個 writer 或 reader 同時打開 filesystem handle。
+- 公開檔案固定在 `/files/<name>`，internal upload path 固定為 `/files/.upload.tmp`，boot mount 時清除 stale temp，list／inspection 永遠隱藏它。Upload 在取得 gate 後用新鮮 raw capacity 計算 preflight limit，最多 4 KiB 一次寫入；完整 byte count 後 flush／close、重新 open 驗證 size，再直接 rename temp over target。Target 不先刪除；rename 失敗保留原 target 並移除 temp。
+- Download session 在 begin 時解析單一 byte range、open／seek 並保存 remaining bytes；response filler 每次最多讀 4 KiB，完成或 disconnect 都關閉 session。Empty file 在建立 response 前先釋放 gate。List 使用 opaque `v1:<offset>` cursor；collection 改變時 cursor 不保證 snapshot consistency。
+- `uploadCapacity()` 只回最後一次完整操作後的 stable snapshot。Active operation 不發布 temporary write 中間值；upload commit／abort 與 delete 完成後才更新 snapshot。
+- `StorageLifecycle` 使用 `storage_meta/user_nvs_init` 與 `storage_meta/userdata_init` 兩個獨立 bool，不使用 bitmask 或 layout version；任一旗標不存在／為 `false` 時，只初始化對應 partition。旗標為 `true` 後，NVS open 或 LittleFS mount failure 不得自動清除內容。兩個 user partition 不保存或推導彼此的 metadata。
+- `storage_meta/reset_pending` 是字串 `none`、`settings`、`data` 或 `all`。Reset endpoint 先 read-back 驗證 pending intent，再排程 restart；early boot 在 Config、Wi-Fi 與 HTTP 前執行指定的 erase／format，逐一把成功完成的初始化旗標設為 `true`，最後才把 pending 改回 `none`。中途斷電時下次 boot 重試同一 scope。
+- 完整 factory reset erase 整個 `user_nvs` 並格式化 `userdata`；settings reset 只 erase `user_nvs`，data reset 只格式化 `userdata`。一般 release 只寫 bootloader、partition table、boot_app0 與包含前端的 app image。Release manifest 必須描述 `userdata` 與 `user_nvs`，並驗證所有 image 都不與兩者的位址範圍重疊。
+
+## Config persistence
+
+- `ConfigService` 是唯一 active config owner；其他模組只保存 service pointer 並取得 value snapshot。
+- NVS 不保存整個 C++ struct/blob，也沒有 `kConfigBlobKey`。
+- Current schema 使用 `devcfg_a`、`devcfg_b` 兩個 per-key slot，以及 `devcfg_meta/active` marker。
+- Save 寫入 inactive slot，逐欄完成後最後寫 schema marker，再 read-back 驗證，最後切換 active marker；失敗時 active config 不更新。
+- Boot 先讀 active slot，再嘗試另一個有效 slot。空 NVS 才建立 factory defaults。
+- 本專案不 migration 舊 blob、舊 schema 或舊 key layout；不支援的資料不在 boot 自動覆寫，runtime 以 recovery defaults 保持 AP 可達。
+- `ConfigService` 保存 boot load outcome；boot log、heartbeat 與 device API 公開 non-sensitive `config_state`／recovery reason，不能把 recovery defaults 誤報為正常 persisted load。
+- Reset endpoint 先確認 runtime scheduler ready，再由 `StorageLifecycle` 持久化 reset scope，最後排程 guaranteed restart；設定清除由下一次 early boot erase 整個 `user_nvs` 完成，不逐一維護 namespace 清單。
+- 新增 persisted field 時：加入 type/default/validation、加入 slot read/write/equality、必要時 bump current schema、補 native/build/board test；不建立 previous-version migration。
+- `ConfigStaging` 使用 fixed-size `DeviceConfig` overlay 與 dirty bitset，不使用 heap-backed map；每次 show／commit 都把 dirty values 疊到最新的 `ConfigService::snapshot()`，因此不會把未 staged 的舊 snapshot 寫回。Set 只接受 key registry 定義的 JSON type，commit 以 `wifi`、`system`、`auth` group 經 `ApiRouter` 送往既有 endpoint。
+- Secret key 只可 set，不可 show/get；changes 只顯示 `<updated>`。覆寫、revert、clear／destructor 與暫時組出的 token buffer都明確清零；成功 commit 才清除該 group，失敗保留 staging 供修正或重試。
+
+## State ownership 與同步
+
+| 狀態 | Owner / 同步方式 |
+| --- | --- |
+| Active `DeviceConfig` | `ConfigService` mutex；snapshot copy、commit 全程序列化。 |
+| Auth token | `AuthService` mutex；登入、驗證、撤銷不可競爭。 |
+| Runtime actions | `RuntimeActionScheduler` critical section；同類 action 合併，HTTP/serial producer，loop consumer。 |
+| `WifiStatus` | `WifiManager` critical section；讀者取得完整 snapshot。 |
+| Wi-Fi scan/cooldown | `WifiScanner` mutex。 |
+| Arduino Wi-Fi driver | `WifiRadio` mutex；scan 與 state-machine driver call 不同時執行。 |
+| User-data filesystem | `UserDataStorage` binary semaphore；所有 file／inspection operation non-blocking serialize，active session 由 session id 驗證。 |
+| Console staged config | `ConsoleConfigCommand`／`ConfigStaging`，只在 console runtime RAM；dirty bitset 與 fixed-size secret buffers。 |
+
+Critical section 內不得執行 NVS、JSON、Wi-Fi、Serial 或其他長操作。同步 scan 可能等待 Wi-Fi driver，但 STA connect/apply 本身不得用等待連線的 loop。
+
+## Wi-Fi runtime
+
+- `WifiManager::apply()` 只設定 mode/IP、啟動 AP/STA 並發布 `connecting`，不等待 STA connected。
+- `WifiManager` 的 STA connect 或 AP→STA/AP+STA full-replacement request 只在 API task 複製 validated candidate、原 persisted snapshot 與排入狀態；Wi-Fi driver 操作、timeout、成功／失敗、final apply 與 persisted runtime restore 都由 loop 的 `poll()` 執行。
+- Candidate 與 rollback snapshot 只存 RAM。連線時沿用目前 active AP，不呼叫會先關閉 radio 的完整 `apply()`；認證與 IPv4 成功後由 `RuntimeActionScheduler` 自動持久化，不提供 client commit endpoint。
+- Connection state 以 mutex 保護 candidate 與內部 transaction id；mutex／critical section 內不得呼叫 NVS、Wi-Fi driver、JSON 或 Serial。Terminal failure 清除 candidate credential，公開狀態只映射為 `idle`、`connecting`、`connected`、`failed`。
+- `WifiManager` 啟動 SoftAP 時，DHCP 必須把 AP IP 發布為 DNS server，並在 framework 支援時發布 DHCP captive portal URI；URI 發布失敗不得關閉仍可由 AP IP 直接管理的 AP。
+- Candidate `poll()` 使用單一 association 與 15 秒 deadline；三個 5 秒觀察區間不重啟 driver connect。它同時處理目前／最終 AP subnet overlap、commit 後的 5 秒 STA grace、AP+STA 最後 AP reconfigure、NVS rollback 與舊 AP runtime restore。Application timeout 必須先停止底層 STA connect，再發布 `failed`，避免 ESP-IDF 持續以 connecting state 拒絕 scan。
+- `RuntimeActionScheduler` 在 candidate verified 後 commit 完整 candidate；final AP apply 失敗時再 commit rollback snapshot。Candidate transaction active 時，一般 coalesced Wi-Fi apply 必須延後，不能用完整 `apply()` 中斷驗證。
+- 狀態改變由 `main.cpp` 的 loop 統一 restart mDNS/captive DNS；mDNS 只在 STA connected，captive DNS 只在 AP active。
+- HTTP captive fallback 必須以 TCP connection 的 local IP 判斷 request 是否由 AP 介面抵達，不得只因 runtime 有 AP IP 就攔截 STA LAN request。
+- API 必須區分 persisted `configured_mode` 與目前 runtime `mode`。
+- `WifiScanner` 是唯一 `WiFi.scanNetworks()` 呼叫點；API 與 human console 共用 RSSI 大於 `-75 dBm` 的門檻、10 秒 cooldown 與最多 20 筆結果。持久化 STA application state 為 `connecting` 時由 `WifiManager` preflight scan 並回可重試 busy，不呼叫 driver scan。
+
+## 測試、logging 與嵌入式限制
+
+- Native test 唯一入口為 `tools/native-test/test_native.sh`；目前測試 config／IPv4 validation、Wi-Fi payload、response codec、HTTP JSON transport parsing、user filename／MIME／Range／cursor／inspection path、console config staging，以及 exact／dynamic Router／HTTP route parity。Regex parity 只視為 route registration lint，不代表 handler、authorization、filesystem 或 async disconnect integration coverage。
+- Firmware runtime 變更至少對既有 verified `build/web/` 執行 `make build COMPONENT=esp`；需同時重建 frontend 時執行預設 `make build`，使整包 app image 包含同一版本的前端。
+- `data/` 是 frontend source，`tools/web-build/` 依 target 獨立產生與驗證正式 embedded input `build/web/` 或靜態 demo `build/demo/`；`tools/release-build/` 只消費 `build/web/` 並管理 generated header 與 `build/esp-image/`。
+- Flash 必須先驗證 `build/esp-image/manifest.json`，並只使用該資料夾內的 discrete images；不得在 flash 時改用 `.pio/` 暫存 image。Manifest 必須包含 `userdata` offset／size／reserve，驗證器必須拒絕任何覆寫該範圍的 release image。
+- `make deploy PORT=<port>` 必須先確認呼叫者明確提供 port，再依序清除兩類 generated output、完整重建 web／ESP images、驗證並燒錄；缺少 port 時不得先清除或建置。
+- Flash/monitor 前必須重新確認 serial port；不得猜測 GPIO、USB、partition、flash 或 board-specific 設定。
+- Self-test 預設關閉；臨時 firmware hook 在整合前刪除。
+- Serial/API/log 不得輸出 admin password、Wi-Fi password、token、MAC 或其他本機識別資料到可重用文件。
+- Build、upload、monitor、browser 與 board smoke-test 的日期結果只放 ignored `tmp/verification/`。
