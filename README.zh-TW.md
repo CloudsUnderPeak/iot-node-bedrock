@@ -2,6 +2,8 @@
 
 [English](README.md)
 
+**[開啟線上 Demo](https://cloudsunderpeak.github.io/iot-node-bedrock/)**
+
 為 ESP32 IoT 產品準備的可重用 Wi-Fi 與裝置監控基石。
 
 IOT-Node-Bedrock 是讓 ESP32 作為 IoT 節點時可直接延伸的基礎平台。它提供每個連網裝置都需要的基本能力，包括 AP／STA mode 設定、首次連線引導、fallback connectivity、設定保存與地端裝置監控，讓不同產品能在其上加入自己的感測器、控制邏輯、自動化與操作介面。

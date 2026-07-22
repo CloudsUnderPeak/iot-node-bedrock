@@ -2,6 +2,8 @@
 
 [繁體中文](README.zh-TW.md)
 
+**[Open the live demo](https://cloudsunderpeak.github.io/iot-node-bedrock/)**
+
 A reusable Wi-Fi and device-monitoring foundation for ESP32 IoT products.
 
 IOT-Node-Bedrock is a foundation for products that use ESP32 as an IoT node. It provides the baseline every connected device needs—AP and STA mode configuration, first-use onboarding, fallback connectivity, persistent settings, and local device monitoring—so each product can extend it with its own sensors, controls, automation, and interface.
