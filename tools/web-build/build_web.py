@@ -507,6 +507,9 @@ def strip_js_css_comments(text: str) -> str:
             while index < len(text) and text[index] not in "\r\n":
                 index += 1
             continue
+        if char == "/" and starts_js_regex(result):
+            index = append_js_regex(text, index, result)
+            continue
         result.append(char)
         index += 1
     return "".join(result)

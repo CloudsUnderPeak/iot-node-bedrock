@@ -164,4 +164,9 @@ g++ -std=c++17 -Wall -Wextra -Werror \
 
 "$build_dir/api-router-auth-test"
 
+python3 -m unittest discover \
+  -s "$project_dir/tests/tools" \
+  -p 'test_*.py' \
+  -v
+
 python3 "$project_dir/tools/native-test/contract_checks.py" "$project_dir"

@@ -287,7 +287,10 @@ def verify_release() -> dict:
         raise ReleaseError(
             "build/esp-image/manifest.json is missing; run make build COMPONENT=esp"
         )
-    manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    try:
+        manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as error:
+        raise ReleaseError("release manifest contains invalid JSON") from error
     if manifest.get("schema") != 4:
         raise ReleaseError("unsupported release manifest schema")
     if manifest.get("web_sha256") != tree_sha256(WEB_OUTPUT):

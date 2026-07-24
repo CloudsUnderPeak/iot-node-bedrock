@@ -28,3 +28,11 @@ make clean COMPONENT=demo
 The underlying tool selects the output with `--target web|demo`; normal project usage should go through Make.
 
 After changing the web output, an existing ESP manifest may no longer match it. Run `make build COMPONENT=esp` to create a matching bundled firmware image and manifest before flashing.
+
+Standard-library unit tests cover preview stripping/leakage, minifier literal
+boundaries, and deterministic gzip output. They run through the canonical
+`tools/native-test/test_native.sh` entry and can also be run directly:
+
+```bash
+python3 -m unittest discover -s tests/tools -p 'test_*.py' -v
+```

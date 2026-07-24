@@ -57,3 +57,8 @@ The flash command does not rebuild or read images from `.pio/`. It verifies ever
 - The release image layout is currently verified only for `firebeetle2_esp32c6`.
 - `PORT` must be the currently confirmed serial device; stored historical ports are not accepted as proof.
 - `build/` is generated and ignored by Git.
+
+Standard-library unit tests cover partition parsing, image overlap and protected
+partition rejection, manifest schema/hash/corruption, path containment,
+supported environments, and deterministic tree hashes. They run through the
+canonical `tools/native-test/test_native.sh` entry.
