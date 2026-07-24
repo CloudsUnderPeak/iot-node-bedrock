@@ -15,6 +15,7 @@
 #include "modules/storage/StorageLifecycle.h"
 #include "modules/storage/UserDataStorage.h"
 #include "modules/wifi/WifiManager.h"
+#include "modules/wifi/ArduinoWifiDriver.h"
 #include "modules/wifi/WifiRadio.h"
 #include "modules/wifi/WifiScanner.h"
 #include "selftest/FirmwareSelfTest.h"
@@ -28,6 +29,8 @@ ArduinoPreferencesBackend configBackend;
 PreferencesConfigStore configStore(configBackend);
 ConfigService configService(configStore);
 WifiRadio wifiRadio;
+ArduinoWifiDriver wifiDriver;
+ArduinoMonotonicClock monotonicClock;
 WifiManager wifiManager;
 WifiScanner wifiScanner;
 EmbeddedWebAssets embeddedWebAssets;
@@ -132,7 +135,8 @@ void setup() {
 
   const Result radioResult = wifiRadio.begin();
   const Result wifiManagerResult = radioResult.ok()
-                                       ? wifiManager.begin(&wifiRadio)
+                                       ? wifiManager.begin(
+                                             &wifiRadio, &wifiDriver, &monotonicClock)
                                        : radioResult;
   Serial.printf("wifi-radio: start: %s (%u)\n",
                 wifiManagerResult.message,

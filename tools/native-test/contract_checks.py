@@ -6,6 +6,7 @@ project = pathlib.Path(sys.argv[1])
 router = (project / "src/api/ApiRouter.cpp").read_text()
 server = (project / "src/modules/http/ApiServer.cpp").read_text()
 wifi_manager = (project / "src/modules/wifi/WifiManager.cpp").read_text()
+wifi_driver = (project / "src/modules/wifi/ArduinoWifiDriver.cpp").read_text()
 
 router_routes = {
     (method.upper(), path)
@@ -59,10 +60,10 @@ sta_timeout = wifi_manager[
     wifi_manager.index("if (current.staState == WifiLinkState::Connecting)") :
     wifi_manager.index("const bool changed = current.staState", wifi_manager.index("if (current.staState == WifiLinkState::Connecting)"))
 ]
-if "WiFi.disconnectAsync(false, false)" not in sta_timeout:
+if "driver_->disconnectStationAsync(false, false)" not in sta_timeout:
     print("STA timeout must stop the driver connection attempt before publishing failed", file=sys.stderr)
     raise SystemExit(1)
-if not sta_timeout.index("WiFi.disconnectAsync(false, false)") < sta_timeout.index("current.staState = WifiLinkState::Failed"):
+if not sta_timeout.index("driver_->disconnectStationAsync(false, false)") < sta_timeout.index("current.staState = WifiLinkState::Failed"):
     print("STA timeout publishes failed before stopping the driver connection attempt", file=sys.stderr)
     raise SystemExit(1)
 
@@ -75,12 +76,15 @@ for required in ("payload_too_large", "invalid_json", "HttpJsonBody::parse"):
         raise SystemExit(1)
 
 for required in (
-    "WiFi.softAPConfig(localIp, localIp, netmask, IPAddress(), localIp)",
+    "WiFi.softAPConfig(localIp, gateway, netmask, dns, localIp)",
     "WiFi.AP.enableDhcpCaptivePortal()",
 ):
-    if required not in wifi_manager:
+    if required not in wifi_driver:
         print(f"SoftAP captive DHCP setup is missing: {required}", file=sys.stderr)
         raise SystemExit(1)
+if "WiFi." in wifi_manager or "millis()" in wifi_manager:
+    print("WifiManager must use injected driver and clock seams", file=sys.stderr)
+    raise SystemExit(1)
 if "request->client()->localIP() == status.apIp" not in server:
     print("Captive redirect must be limited to requests arriving on the AP interface", file=sys.stderr)
     raise SystemExit(1)

@@ -90,6 +90,19 @@ g++ -std=c++17 -Wall -Wextra -Werror -pthread \
 
 "$build_dir/auth-service-test"
 
+g++ -std=c++17 -Wall -Wextra -Werror -pthread \
+  -I"$project_dir/tests/native/stubs" \
+  -I"$project_dir/src" \
+  "$project_dir/tests/native/WifiManagerStateTest.cpp" \
+  "$project_dir/src/modules/wifi/WifiManager.cpp" \
+  "$project_dir/src/modules/wifi/WifiRadio.cpp" \
+  "$project_dir/src/modules/config/model/DeviceConfig.cpp" \
+  "$project_dir/src/modules/config/model/DeviceConfigValidation.cpp" \
+  "$project_dir/src/modules/config/model/StrictIpv4.cpp" \
+  -o "$build_dir/wifi-manager-state-test"
+
+"$build_dir/wifi-manager-state-test"
+
 g++ -std=c++17 -Wall -Wextra -Werror \
   -I"$project_dir/tests/native/endpoint_stubs" \
   -I"$project_dir/tests/native/stubs" \

@@ -7,6 +7,8 @@
 
 #include "../../core/Result.h"
 #include "../config/model/DeviceConfig.h"
+#include "MonotonicClock.h"
+#include "WifiDriver.h"
 #include "WifiRadio.h"
 
 enum class WifiLinkState : uint8_t {
@@ -74,7 +76,9 @@ struct WifiTestStatus {
 // latest observed status for serial logs and REST responses.
 class WifiManager {
  public:
-  Result begin(WifiRadio *radio);
+  Result begin(WifiRadio *radio,
+               WifiDriver *driver,
+               MonotonicClock *clock);
   Result apply(const DeviceConfig &config, WifiStatus &status);
   bool poll(const DeviceConfig &config);
   WifiStatus status() const;
@@ -91,6 +95,8 @@ class WifiManager {
 
  private:
   WifiRadio *radio_ = nullptr;
+  WifiDriver *driver_ = nullptr;
+  MonotonicClock *clock_ = nullptr;
   WifiStatus status_{WifiMode::Off, false, false, WifiLinkState::Disabled, WifiApState::Disabled, IPAddress(), IPAddress()};
   uint32_t connectStartedMs_ = 0;
   mutable portMUX_TYPE statusMux_ = portMUX_INITIALIZER_UNLOCKED;
@@ -105,10 +111,37 @@ class WifiManager {
   uint32_t testCommitDeadlineMs_ = 0;
   uint32_t testFinalizeDeadlineMs_ = 0;
   bool testCommitCompleted_ = false;
-  IPAddress testStaIp_;
+ IPAddress testStaIp_;
+
+  struct TestPollSnapshot {
+    WifiTestState state = WifiTestState::Idle;
+    DeviceConfig candidate{};
+    DeviceConfig previous{};
+    uint32_t testId = 0;
+    uint32_t startedMs = 0;
+    uint32_t commitDeadlineMs = 0;
+    uint32_t finalizeDeadlineMs = 0;
+    bool committed = false;
+  };
 
   void setStatus(const WifiStatus &status);
   bool pollStaTest(WifiStatus &current, bool &changed);
+  bool readTestPollSnapshot(TestPollSnapshot &snapshot) const;
+  bool pollQueuedStaTest(const TestPollSnapshot &snapshot,
+                         WifiStatus &current,
+                         bool &changed);
+  bool pollTestingStaTest(const TestPollSnapshot &snapshot,
+                          WifiStatus &current,
+                          bool &changed);
+  bool pollSucceededStaTest(const TestPollSnapshot &snapshot,
+                            WifiStatus &current,
+                            bool &changed);
+  bool pollFinalizingStaTest(const TestPollSnapshot &snapshot,
+                             WifiStatus &current,
+                             bool &changed);
+  bool pollRestoringStaTest(const TestPollSnapshot &snapshot,
+                            WifiStatus &current,
+                            bool &changed);
   Result restorePersistedAfterTest(const DeviceConfig &persisted, WifiStatus &current);
   bool failTest(uint32_t testId,
                 WifiTestState expectedState,

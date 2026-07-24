@@ -1,6 +1,5 @@
 #include "WifiManager.h"
 
-#include <WiFi.h>
 #include <cstring>
 #include <esp32-hal-log.h>
 
@@ -17,7 +16,9 @@ const char *apPasswordFor(const DeviceConfig &config) {
   return config.apPasswordEnabled ? config.adminPassword : nullptr;
 }
 
-Result startSoftAp(const DeviceConfig &config, WifiStatus &status) {
+Result startSoftAp(WifiDriver &driver,
+                   const DeviceConfig &config,
+                   WifiStatus &status) {
   status.apState = WifiApState::Starting;
   IPAddress localIp;
   IPAddress netmask;
@@ -25,34 +26,32 @@ Result startSoftAp(const DeviceConfig &config, WifiStatus &status) {
   netmask.fromString(config.apIpNetmask);
   // Advertise the SoftAP itself as DNS so captive-portal probes reach the
   // wildcard DNS server even when the client also has another online adapter.
-  if (!WiFi.softAPConfig(localIp, localIp, netmask, IPAddress(), localIp)) {
+  if (!driver.configureAp(localIp, localIp, netmask, IPAddress())) {
     status.apEnabled = false;
     status.apState = WifiApState::Failed;
     return networkError("failed to configure AP IPv4");
   }
-  if (!WiFi.softAP(config.apSsid, apPasswordFor(config))) {
+  if (!driver.startAp(config.apSsid, apPasswordFor(config))) {
     status.apEnabled = false;
     status.apState = WifiApState::Failed;
     return networkError("failed to start AP");
   }
 
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 4, 2)
   // DHCP option 114 improves portal discovery on clients that support it.
   // DNS interception and direct AP-IP access remain available as fallbacks.
-  if (!WiFi.AP.enableDhcpCaptivePortal()) {
+  if (!driver.enableDhcpCaptivePortal()) {
     log_w("failed to advertise DHCP captive portal URI");
   }
-#endif
 
-  status.apIp = WiFi.softAPIP();
+  status.apIp = driver.apIp();
   status.apEnabled = status.apIp != IPAddress(0, 0, 0, 0);
   status.apState = status.apEnabled ? WifiApState::Active : WifiApState::Failed;
   return status.apEnabled ? okResult() : networkError("failed to obtain AP IPv4");
 }
 
-Result configureStationIp(const DeviceConfig &config) {
+Result configureStationIp(WifiDriver &driver, const DeviceConfig &config) {
   if (config.staIpMode == StaIpMode::Dhcp) {
-    return WiFi.config(IPAddress(), IPAddress(), IPAddress())
+    return driver.configureStation(IPAddress(), IPAddress(), IPAddress())
                ? okResult()
                : networkError("failed to enable STA DHCP");
   }
@@ -67,22 +66,24 @@ Result configureStationIp(const DeviceConfig &config) {
   netmask.fromString(config.staIpNetmask);
   if (config.staDns1[0] != '\0') dns1.fromString(config.staDns1);
   if (config.staDns2[0] != '\0') dns2.fromString(config.staDns2);
-  return WiFi.config(localIp, gateway, netmask, dns1, dns2)
+  return driver.configureStation(localIp, gateway, netmask, dns1, dns2)
              ? okResult()
              : networkError("failed to configure STA static IPv4");
 }
 
-bool runtimeSubnetsOverlap(const DeviceConfig &config) {
-  const String staIp = WiFi.localIP().toString();
-  const String staNetmask = WiFi.subnetMask().toString();
+bool runtimeSubnetsOverlap(const WifiDriver &driver,
+                           const DeviceConfig &config) {
+  const String staIp = driver.stationIp().toString();
+  const String staNetmask = driver.stationNetmask().toString();
   return ipv4SubnetsOverlap(staIp.c_str(),
                             staNetmask.c_str(),
                             config.apIpAddress,
                             config.apIpNetmask);
 }
 
-bool stationHasIpv4() {
-  return WiFi.status() == WL_CONNECTED && WiFi.localIP() != IPAddress(0, 0, 0, 0);
+bool stationHasIpv4(const WifiDriver &driver) {
+  return driver.stationConnected() &&
+         driver.stationIp() != IPAddress(0, 0, 0, 0);
 }
 
 bool apRuntimeSettingsEqual(const DeviceConfig &left, const DeviceConfig &right) {
@@ -165,9 +166,15 @@ const char *wifiTestFailureToString(WifiTestFailure failure) {
   return "unknown";
 }
 
-Result WifiManager::begin(WifiRadio *radio) {
-  if (radio == nullptr) return invalidInput("missing Wi-Fi radio");
+Result WifiManager::begin(WifiRadio *radio,
+                          WifiDriver *driver,
+                          MonotonicClock *clock) {
+  if (radio == nullptr || driver == nullptr || clock == nullptr) {
+    return invalidInput("missing Wi-Fi runtime dependency");
+  }
   radio_ = radio;
+  driver_ = driver;
+  clock_ = clock;
   if (testMutex_ == nullptr) testMutex_ = xSemaphoreCreateMutex();
   if (testMutex_ == nullptr) return outOfSpace("failed to create Wi-Fi connection mutex");
   return okResult();
@@ -189,8 +196,8 @@ Result WifiManager::apply(const DeviceConfig &config, WifiStatus &status) {
   WifiStatus next{config.wifiMode, false, false, WifiLinkState::Disabled,
                   WifiApState::Disabled, IPAddress(), IPAddress()};
 
-  WiFi.persistent(false);
-  WiFi.mode(WIFI_OFF);
+  driver_->setPersistent(false);
+  driver_->setMode(WifiDriverMode::Off);
 
   if (config.wifiMode == WifiMode::Off) {
     setStatus(next);
@@ -199,13 +206,16 @@ Result WifiManager::apply(const DeviceConfig &config, WifiStatus &status) {
   }
 
   if (config.hostname[0] != '\0') {
-    WiFi.setHostname(config.hostname);
+    driver_->setHostname(config.hostname);
   }
 
   if (config.wifiMode == WifiMode::Sta || config.wifiMode == WifiMode::ApSta) {
     next.staEnabled = true;
-    const wifi_mode_t mode = config.wifiMode == WifiMode::ApSta ? WIFI_AP_STA : WIFI_STA;
-    if (!WiFi.mode(mode)) {
+    const WifiDriverMode mode =
+        config.wifiMode == WifiMode::ApSta
+            ? WifiDriverMode::ApSta
+            : WifiDriverMode::Sta;
+    if (!driver_->setMode(mode)) {
       next.staEnabled = false;
       next.staState = WifiLinkState::Failed;
       setStatus(next);
@@ -213,7 +223,7 @@ Result WifiManager::apply(const DeviceConfig &config, WifiStatus &status) {
       return networkError("failed to set Wi-Fi mode");
     }
 
-    const Result staIpResult = configureStationIp(config);
+    const Result staIpResult = configureStationIp(*driver_, config);
     if (!staIpResult.ok()) {
       next.staState = WifiLinkState::Failed;
       setStatus(next);
@@ -222,7 +232,7 @@ Result WifiManager::apply(const DeviceConfig &config, WifiStatus &status) {
     }
 
     if (config.wifiMode == WifiMode::ApSta) {
-      const Result apResult = startSoftAp(config, next);
+      const Result apResult = startSoftAp(*driver_, config, next);
       if (!apResult.ok()) {
         next.staState = WifiLinkState::Failed;
         setStatus(next);
@@ -232,25 +242,23 @@ Result WifiManager::apply(const DeviceConfig &config, WifiStatus &status) {
     }
 
     next.staState = WifiLinkState::Connecting;
-    if (config.staSecurity == StaSecurity::Open) {
-      WiFi.begin(config.staSsid);
-    } else {
-      WiFi.begin(config.staSsid, config.staPassword);
-    }
-    connectStartedMs_ = millis();
+    driver_->beginStation(
+        config.staSsid,
+        config.staSecurity == StaSecurity::Open ? nullptr : config.staPassword);
+    connectStartedMs_ = clock_->nowMs();
     setStatus(next);
     status = next;
     return okResult();
   }
 
   if (config.wifiMode == WifiMode::Ap) {
-    if (!WiFi.mode(WIFI_AP)) {
+    if (!driver_->setMode(WifiDriverMode::Ap)) {
       next.apState = WifiApState::Failed;
       setStatus(next);
       status = next;
       return networkError("failed to set AP mode");
     }
-    const Result apResult = startSoftAp(config, next);
+    const Result apResult = startSoftAp(*driver_, config, next);
     setStatus(next);
     status = next;
     return apResult;
@@ -276,26 +284,27 @@ bool WifiManager::poll(const DeviceConfig &config) {
     return false;
   }
 
-  if (WiFi.status() == WL_CONNECTED) {
-    bool changed = current.staState != WifiLinkState::Connected || current.staIp != WiFi.localIP();
+  if (stationHasIpv4(*driver_)) {
+    bool changed = current.staState != WifiLinkState::Connected ||
+                   current.staIp != driver_->stationIp();
     current.staState = WifiLinkState::Connected;
-    current.staIp = WiFi.localIP();
+    current.staIp = driver_->stationIp();
 
-    if (current.apEnabled && runtimeSubnetsOverlap(config)) {
-      WiFi.disconnect(false, false);
-      WiFi.mode(WIFI_AP);
+    if (current.apEnabled && runtimeSubnetsOverlap(*driver_, config)) {
+      driver_->disconnectStation(false, false);
+      driver_->setMode(WifiDriverMode::Ap);
       current.mode = WifiMode::Ap;
       current.staEnabled = false;
       current.staState = WifiLinkState::Failed;
       current.staIp = IPAddress();
-      current.apIp = WiFi.softAPIP();
+      current.apIp = driver_->apIp();
       setStatus(current);
       return true;
     }
 
     if (config.wifiMode == WifiMode::Sta && current.apEnabled) {
-      WiFi.softAPdisconnect(false);
-      WiFi.mode(WIFI_STA);
+      driver_->stopAp(false);
+      driver_->setMode(WifiDriverMode::Sta);
       current.apEnabled = false;
       current.apState = WifiApState::Disabled;
       current.apIp = IPAddress();
@@ -309,17 +318,18 @@ bool WifiManager::poll(const DeviceConfig &config) {
   }
 
   if (current.staState == WifiLinkState::Connecting) {
-    if (millis() - connectStartedMs_ < kStaConnectTimeoutMs) {
+    if (clock_->nowMs() - connectStartedMs_ < kStaConnectTimeoutMs) {
       return false;
     }
     // The application timeout must also stop the driver's connection attempt.
     // ESP-IDF rejects esp_wifi_scan_start() with ESP_ERR_WIFI_STATE while STA
     // is still connecting, even if our public status has already moved on.
-    WiFi.disconnectAsync(false, false);
+    driver_->disconnectStationAsync(false, false);
     current.staState = WifiLinkState::Failed;
     current.staIp = IPAddress();
     if (!current.apEnabled && config.fallbackToAp && config.apSsid[0] != '\0') {
-      if (WiFi.mode(WIFI_AP_STA) && startSoftAp(config, current).ok()) {
+      if (driver_->setMode(WifiDriverMode::ApSta) &&
+          startSoftAp(*driver_, config, current).ok()) {
         current.mode = WifiMode::ApSta;
       } else {
         current.apState = WifiApState::Failed;
@@ -333,7 +343,8 @@ bool WifiManager::poll(const DeviceConfig &config) {
   current.staState = WifiLinkState::Failed;
   current.staIp = IPAddress();
   if (config.fallbackToAp && !current.apEnabled && config.apSsid[0] != '\0') {
-    if (WiFi.mode(WIFI_AP_STA) && startSoftAp(config, current).ok()) {
+    if (driver_->setMode(WifiDriverMode::ApSta) &&
+        startSoftAp(*driver_, config, current).ok()) {
       current.mode = WifiMode::ApSta;
     } else {
       current.apState = WifiApState::Failed;
@@ -387,16 +398,17 @@ WifiTestStatus WifiManager::testStatus() const {
   snapshot.failure = testFailure_;
   snapshot.staIp = testStaIp_;
   snapshot.persisted = testCommitCompleted_;
+  const uint32_t now = clock_ == nullptr ? 0 : clock_->nowMs();
   if (testState_ == WifiTestState::Succeeded &&
       !testCommitCompleted_ &&
-      !deadlineReached(millis(), testCommitDeadlineMs_)) {
-    const uint32_t remainingMs = testCommitDeadlineMs_ - millis();
+      !deadlineReached(now, testCommitDeadlineMs_)) {
+    const uint32_t remainingMs = testCommitDeadlineMs_ - now;
     snapshot.commitExpiresInSeconds = (remainingMs + 999U) / 1000U;
   }
   if (testState_ == WifiTestState::Finalizing && testCommitCompleted_ &&
       testCandidate_.wifiMode == WifiMode::Sta &&
-      !deadlineReached(millis(), testFinalizeDeadlineMs_)) {
-    const uint32_t remainingMs = testFinalizeDeadlineMs_ - millis();
+      !deadlineReached(now, testFinalizeDeadlineMs_)) {
+    const uint32_t remainingMs = testFinalizeDeadlineMs_ - now;
     snapshot.apShutdownInSeconds = (remainingMs + 999U) / 1000U;
   }
   unlockTest();
@@ -421,7 +433,7 @@ Result WifiManager::prepareTestCommit(uint32_t testId, DeviceConfig &candidate) 
     return notFound("wifi test id is stale");
   }
   if (testState_ != WifiTestState::Succeeded ||
-      deadlineReached(millis(), testCommitDeadlineMs_)) {
+      deadlineReached(clock_->nowMs(), testCommitDeadlineMs_)) {
     unlockTest();
     return unsupported("wifi test is not ready to commit");
   }
@@ -439,8 +451,8 @@ void WifiManager::finishTestCommit(uint32_t testId, bool committed) {
       testCommitCompleted_ = true;
       testCommitDeadlineMs_ = 0;
       testFinalizeDeadlineMs_ = testCandidate_.wifiMode == WifiMode::Sta
-                                    ? millis() + kApShutdownGraceMs
-                                    : millis();
+                                    ? clock_->nowMs() + kApShutdownGraceMs
+                                    : clock_->nowMs();
     } else {
       testState_ = WifiTestState::Restoring;
       testFailure_ = WifiTestFailure::StorageError;
@@ -480,255 +492,321 @@ void WifiManager::finishTestRollback(uint32_t testId, bool restored) {
 }
 
 bool WifiManager::pollStaTest(WifiStatus &current, bool &changed) {
-  WifiTestState state;
-  DeviceConfig candidate{};
-  DeviceConfig previous{};
-  uint32_t testId = 0;
-  uint32_t startedMs = 0;
-  uint32_t commitDeadlineMs = 0;
-  uint32_t finalizeDeadlineMs = 0;
-  bool committed = false;
+  TestPollSnapshot snapshot;
+  if (!readTestPollSnapshot(snapshot)) return false;
+
+  switch (snapshot.state) {
+    case WifiTestState::Idle:
+    case WifiTestState::Failed:
+    case WifiTestState::Expired:
+      return false;
+    case WifiTestState::Committing:
+    case WifiTestState::RollbackPending:
+    case WifiTestState::RollingBack:
+      return true;
+    case WifiTestState::Queued:
+      return pollQueuedStaTest(snapshot, current, changed);
+    case WifiTestState::Testing:
+      return pollTestingStaTest(snapshot, current, changed);
+    case WifiTestState::Succeeded:
+      return pollSucceededStaTest(snapshot, current, changed);
+    case WifiTestState::Finalizing:
+      return pollFinalizingStaTest(snapshot, current, changed);
+    case WifiTestState::Restoring:
+      return pollRestoringStaTest(snapshot, current, changed);
+  }
+  return true;
+}
+
+bool WifiManager::readTestPollSnapshot(TestPollSnapshot &snapshot) const {
   if (!lockTest()) return false;
-  state = testState_;
-  testId = testId_;
-  startedMs = testConnectStartedMs_;
-  commitDeadlineMs = testCommitDeadlineMs_;
-  finalizeDeadlineMs = testFinalizeDeadlineMs_;
-  committed = testCommitCompleted_;
-  if (transitionStateActive(state, testCommitCompleted_) ||
-      state == WifiTestState::Succeeded) {
-    candidate = testCandidate_;
-    previous = testPrevious_;
+  snapshot.state = testState_;
+  snapshot.testId = testId_;
+  snapshot.startedMs = testConnectStartedMs_;
+  snapshot.commitDeadlineMs = testCommitDeadlineMs_;
+  snapshot.finalizeDeadlineMs = testFinalizeDeadlineMs_;
+  snapshot.committed = testCommitCompleted_;
+  if (transitionStateActive(snapshot.state, testCommitCompleted_) ||
+      snapshot.state == WifiTestState::Succeeded) {
+    snapshot.candidate = testCandidate_;
+    snapshot.previous = testPrevious_;
   }
   unlockTest();
+  return true;
+}
 
-  if (state == WifiTestState::Idle || state == WifiTestState::Failed ||
-      state == WifiTestState::Expired) {
-    return false;
-  }
-  if (state == WifiTestState::Committing || state == WifiTestState::RollbackPending ||
-      state == WifiTestState::RollingBack) {
+bool WifiManager::pollQueuedStaTest(const TestPollSnapshot &snapshot,
+                                    WifiStatus &current,
+                                    bool &changed) {
+  if (!current.apEnabled || current.apState != WifiApState::Active ||
+      current.apIp == IPAddress(0, 0, 0, 0)) {
+    changed = failTest(
+        snapshot.testId,
+        snapshot.state,
+        WifiTestFailure::ManagementApUnavailable,
+        current);
     return true;
   }
 
-  if (state == WifiTestState::Queued) {
-    if (!current.apEnabled || current.apState != WifiApState::Active ||
-        current.apIp == IPAddress(0, 0, 0, 0)) {
-      changed = failTest(testId, state, WifiTestFailure::ManagementApUnavailable,
-                         current);
-      return true;
-    }
-    // Clear the driver's previous STA credential/PMK state so testing a new
-    // password for the currently connected SSID cannot produce a false pass.
-    // WiFi persistence is disabled, so this does not touch product config NVS.
-    WiFi.disconnect(false, true);
-    if (!WiFi.mode(WIFI_AP_STA)) {
-      changed = failTest(testId, state, WifiTestFailure::RadioUnavailable,
-                         current);
-      return true;
-    }
-    const Result ipResult = configureStationIp(candidate);
-    if (!ipResult.ok()) {
-      changed = failTest(testId, state, WifiTestFailure::IpConfigurationFailed,
-                         current);
-      return true;
-    }
-    if (candidate.staSecurity == StaSecurity::Open) {
-      WiFi.begin(candidate.staSsid);
-    } else {
-      WiFi.begin(candidate.staSsid, candidate.staPassword);
-    }
+  // Clear the driver's previous STA credential/PMK state so testing a new
+  // password for the currently connected SSID cannot produce a false pass.
+  // WiFi persistence is disabled, so this does not touch product config NVS.
+  driver_->disconnectStation(false, true);
+  if (!driver_->setMode(WifiDriverMode::ApSta)) {
+    changed = failTest(
+        snapshot.testId,
+        snapshot.state,
+        WifiTestFailure::RadioUnavailable,
+        current);
+    return true;
+  }
+  const Result ipResult = configureStationIp(*driver_, snapshot.candidate);
+  if (!ipResult.ok()) {
+    changed = failTest(
+        snapshot.testId,
+        snapshot.state,
+        WifiTestFailure::IpConfigurationFailed,
+        current);
+    return true;
+  }
+  driver_->beginStation(
+      snapshot.candidate.staSsid,
+      snapshot.candidate.staSecurity == StaSecurity::Open
+          ? nullptr
+          : snapshot.candidate.staPassword);
 
-    const uint32_t now = millis();
+  const uint32_t now = clock_->nowMs();
+  if (lockTest()) {
+    if (testId_ == snapshot.testId &&
+        testState_ == WifiTestState::Queued) {
+      testState_ = WifiTestState::Testing;
+      testConnectStartedMs_ = now;
+    }
+    unlockTest();
+  }
+  current.mode = WifiMode::ApSta;
+  current.staEnabled = true;
+  current.staState = WifiLinkState::Connecting;
+  current.staIp = IPAddress();
+  setStatus(current);
+  changed = true;
+  return true;
+}
+
+bool WifiManager::pollTestingStaTest(const TestPollSnapshot &snapshot,
+                                     WifiStatus &current,
+                                     bool &changed) {
+  if (stationHasIpv4(*driver_)) {
+    const bool finalApMayRun =
+        snapshot.candidate.wifiMode == WifiMode::ApSta ||
+        (snapshot.candidate.wifiMode == WifiMode::Sta &&
+         snapshot.candidate.fallbackToAp);
+    if (runtimeSubnetsOverlap(*driver_, snapshot.previous) ||
+        (finalApMayRun &&
+         runtimeSubnetsOverlap(*driver_, snapshot.candidate))) {
+      changed = failTest(
+          snapshot.testId,
+          snapshot.state,
+          WifiTestFailure::SubnetOverlap,
+          current);
+      return true;
+    }
+    const IPAddress staIp = driver_->stationIp();
     if (lockTest()) {
-      if (testId_ == testId && testState_ == WifiTestState::Queued) {
-        testState_ = WifiTestState::Testing;
-        testConnectStartedMs_ = now;
+      if (testId_ == snapshot.testId &&
+          testState_ == WifiTestState::Testing) {
+        testState_ = WifiTestState::Succeeded;
+        testFailure_ = WifiTestFailure::None;
+        testStaIp_ = staIp;
+        testCommitDeadlineMs_ = clock_->nowMs() + kStaTestCommitWindowMs;
       }
       unlockTest();
     }
     current.mode = WifiMode::ApSta;
     current.staEnabled = true;
-    current.staState = WifiLinkState::Connecting;
-    current.staIp = IPAddress();
+    current.staState = WifiLinkState::Connected;
+    current.staIp = staIp;
     setStatus(current);
     changed = true;
     return true;
   }
+  if (clock_->nowMs() - snapshot.startedMs >= kStaConnectTimeoutMs) {
+    // Stop the driver's attempt as well as the application state. Otherwise
+    // ESP-IDF may keep rejecting scan requests after the public timeout.
+    driver_->disconnectStationAsync(false, false);
+    changed = failTest(
+        snapshot.testId,
+        snapshot.state,
+        WifiTestFailure::ConnectTimeout,
+        current);
+  }
+  return true;
+}
 
-  if (state == WifiTestState::Testing) {
-    if (stationHasIpv4()) {
-      const bool finalApMayRun = candidate.wifiMode == WifiMode::ApSta ||
-                                 (candidate.wifiMode == WifiMode::Sta && candidate.fallbackToAp);
-      if (runtimeSubnetsOverlap(previous) ||
-          (finalApMayRun && runtimeSubnetsOverlap(candidate))) {
-        changed = failTest(testId, state, WifiTestFailure::SubnetOverlap,
-                           current);
-        return true;
-      }
-      const IPAddress staIp = WiFi.localIP();
-      if (lockTest()) {
-        if (testId_ == testId && testState_ == WifiTestState::Testing) {
-          testState_ = WifiTestState::Succeeded;
-          testFailure_ = WifiTestFailure::None;
-          testStaIp_ = staIp;
-          testCommitDeadlineMs_ = millis() + kStaTestCommitWindowMs;
-        }
-        unlockTest();
-      }
-      current.mode = WifiMode::ApSta;
-      current.staEnabled = true;
-      current.staState = WifiLinkState::Connected;
-      current.staIp = staIp;
-      setStatus(current);
-      changed = true;
-      return true;
-    }
-    if (millis() - startedMs >= kStaConnectTimeoutMs) {
-      // Stop the driver's attempt as well as the application state. Otherwise
-      // ESP-IDF may keep rejecting scan requests after the public timeout.
-      WiFi.disconnectAsync(false, false);
-      changed = failTest(testId, state, WifiTestFailure::ConnectTimeout,
-                         current);
-    }
+bool WifiManager::pollSucceededStaTest(const TestPollSnapshot &snapshot,
+                                       WifiStatus &current,
+                                       bool &changed) {
+  // Persisted success is a terminal public result. Let normal Wi-Fi polling
+  // continue without re-entering the pre-commit expiry path.
+  if (snapshot.committed) return false;
+
+  WifiTestFailure failure = WifiTestFailure::None;
+  WifiTestState terminalState = WifiTestState::Failed;
+  if (deadlineReached(clock_->nowMs(), snapshot.commitDeadlineMs)) {
+    terminalState = WifiTestState::Expired;
+  } else if (!stationHasIpv4(*driver_)) {
+    failure = WifiTestFailure::StationDisconnected;
+  } else {
     return true;
   }
 
-  if (state == WifiTestState::Succeeded) {
-    // Persisted success is a terminal public result. Let normal Wi-Fi polling
-    // continue without re-entering the pre-commit expiry path.
-    if (committed) return false;
-
-    WifiTestFailure failure = WifiTestFailure::None;
-    WifiTestState terminalState = WifiTestState::Failed;
-    if (deadlineReached(millis(), commitDeadlineMs)) {
-      terminalState = WifiTestState::Expired;
-    } else if (!stationHasIpv4()) {
-      failure = WifiTestFailure::StationDisconnected;
-    } else {
-      return true;
+  bool shouldRestore = false;
+  if (lockTest()) {
+    if (testId_ == snapshot.testId &&
+        testState_ == WifiTestState::Succeeded) {
+      testState_ = terminalState;
+      testFailure_ = failure;
+      testStaIp_ = IPAddress();
+      shouldRestore = true;
     }
-
-    bool shouldRestore = false;
+    unlockTest();
+  }
+  if (shouldRestore) {
+    const Result restoreResult =
+        restorePersistedAfterTest(snapshot.previous, current);
     if (lockTest()) {
-      if (testId_ == testId && testState_ == WifiTestState::Succeeded) {
-        testState_ = terminalState;
-        testFailure_ = failure;
-        testStaIp_ = IPAddress();
-        shouldRestore = true;
+      if (!restoreResult.ok()) {
+        testFailure_ = WifiTestFailure::RuntimeApplyFailed;
       }
+      clearTestConfigsLocked();
       unlockTest();
     }
-    if (shouldRestore) {
-      const Result restoreResult = restorePersistedAfterTest(previous, current);
-      if (lockTest()) {
-        if (!restoreResult.ok()) testFailure_ = WifiTestFailure::RuntimeApplyFailed;
-        clearTestConfigsLocked();
-        unlockTest();
-      }
-      setStatus(current);
-      changed = true;
-    }
+    setStatus(current);
+    changed = true;
+  }
+  return true;
+}
+
+bool WifiManager::pollFinalizingStaTest(const TestPollSnapshot &snapshot,
+                                        WifiStatus &current,
+                                        bool &changed) {
+  if (!stationHasIpv4(*driver_)) {
+    beginRollback(
+        snapshot.testId,
+        snapshot.state,
+        WifiTestFailure::StationDisconnected);
     return true;
   }
 
-  if (state == WifiTestState::Finalizing) {
-    if (!stationHasIpv4()) {
-      beginRollback(testId, state, WifiTestFailure::StationDisconnected);
+  if (snapshot.candidate.wifiMode == WifiMode::Sta) {
+    if (!deadlineReached(clock_->nowMs(), snapshot.finalizeDeadlineMs)) {
       return true;
     }
 
-    if (candidate.wifiMode == WifiMode::Sta) {
-      if (!deadlineReached(millis(), finalizeDeadlineMs)) return true;
+    // Keep the radio and verified STA link alive while removing only the AP
+    // interface. Passing true here would end the whole Wi-Fi driver.
+    const bool apStopped = driver_->stopAp(false);
+    const bool staModeSet = driver_->setMode(WifiDriverMode::Sta);
+    if (apStopped) {
+      current.apEnabled = false;
+      current.apState = WifiApState::Disabled;
+      current.apIp = IPAddress();
+    }
+    if (!apStopped || !staModeSet || !stationHasIpv4(*driver_)) {
+      setStatus(current);
+      beginRollback(
+          snapshot.testId,
+          snapshot.state,
+          WifiTestFailure::RuntimeApplyFailed);
+      changed = true;
+      return true;
+    }
+    current.mode = WifiMode::Sta;
+    current.staEnabled = true;
+    current.staState = WifiLinkState::Connected;
+    current.staIp = driver_->stationIp();
+    setStatus(current);
+    finishTestSuccess(snapshot.testId);
+    changed = true;
+    return true;
+  }
 
-      // Keep the radio and verified STA link alive while removing only the AP
-      // interface. Passing true here would end the whole Wi-Fi driver.
-      const bool apStopped = WiFi.softAPdisconnect(false);
-      const bool staModeSet = WiFi.mode(WIFI_STA);
-      if (apStopped) {
-        current.apEnabled = false;
-        current.apState = WifiApState::Disabled;
-        current.apIp = IPAddress();
-      }
-      if (!apStopped || !staModeSet || !stationHasIpv4()) {
+  if (snapshot.candidate.wifiMode == WifiMode::ApSta) {
+    if (!apRuntimeSettingsEqual(
+            snapshot.previous, snapshot.candidate)) {
+      const bool apStopped = driver_->stopAp(false);
+      current.apEnabled = false;
+      current.apState = WifiApState::Disabled;
+      current.apIp = IPAddress();
+      if (!apStopped || !driver_->setMode(WifiDriverMode::ApSta) ||
+          !startSoftAp(*driver_, snapshot.candidate, current).ok() ||
+          !stationHasIpv4(*driver_)) {
         setStatus(current);
-        beginRollback(testId, state, WifiTestFailure::RuntimeApplyFailed);
+        beginRollback(
+            snapshot.testId,
+            snapshot.state,
+            WifiTestFailure::ApConfigurationFailed);
         changed = true;
         return true;
       }
-      current.mode = WifiMode::Sta;
-      current.staEnabled = true;
-      current.staState = WifiLinkState::Connected;
-      current.staIp = WiFi.localIP();
-      setStatus(current);
-      finishTestSuccess(testId);
-      changed = true;
-      return true;
     }
-
-    if (candidate.wifiMode == WifiMode::ApSta) {
-      if (!apRuntimeSettingsEqual(previous, candidate)) {
-        const bool apStopped = WiFi.softAPdisconnect(false);
-        current.apEnabled = false;
-        current.apState = WifiApState::Disabled;
-        current.apIp = IPAddress();
-        if (!apStopped || !WiFi.mode(WIFI_AP_STA) || !startSoftAp(candidate, current).ok() ||
-            !stationHasIpv4()) {
-          setStatus(current);
-          beginRollback(testId, state, WifiTestFailure::ApConfigurationFailed);
-          changed = true;
-          return true;
-        }
-      }
-      current.mode = WifiMode::ApSta;
-      current.staEnabled = true;
-      current.staState = WifiLinkState::Connected;
-      current.staIp = WiFi.localIP();
-      setStatus(current);
-      finishTestSuccess(testId);
-      changed = true;
-      return true;
-    }
-
-    beginRollback(testId, state, WifiTestFailure::RuntimeApplyFailed);
-    return true;
-  }
-
-  if (state == WifiTestState::Restoring) {
-    const Result restoreResult = restorePersistedAfterTest(previous, current);
+    current.mode = WifiMode::ApSta;
+    current.staEnabled = true;
+    current.staState = WifiLinkState::Connected;
+    current.staIp = driver_->stationIp();
     setStatus(current);
-    if (lockTest()) {
-      if (testId_ == testId && testState_ == WifiTestState::Restoring) {
-        if (!restoreResult.ok()) testFailure_ = WifiTestFailure::RuntimeApplyFailed;
-        testState_ = WifiTestState::Failed;
-        testCommitCompleted_ = false;
-        testStaIp_ = IPAddress();
-        clearTestConfigsLocked();
-      }
-      unlockTest();
-    }
+    finishTestSuccess(snapshot.testId);
     changed = true;
     return true;
   }
 
+  beginRollback(
+      snapshot.testId,
+      snapshot.state,
+      WifiTestFailure::RuntimeApplyFailed);
+  return true;
+}
+
+bool WifiManager::pollRestoringStaTest(const TestPollSnapshot &snapshot,
+                                       WifiStatus &current,
+                                       bool &changed) {
+  const Result restoreResult =
+      restorePersistedAfterTest(snapshot.previous, current);
+  setStatus(current);
+  if (lockTest()) {
+    if (testId_ == snapshot.testId &&
+        testState_ == WifiTestState::Restoring) {
+      if (!restoreResult.ok()) {
+        testFailure_ = WifiTestFailure::RuntimeApplyFailed;
+      }
+      testState_ = WifiTestState::Failed;
+      testCommitCompleted_ = false;
+      testStaIp_ = IPAddress();
+      clearTestConfigsLocked();
+    }
+    unlockTest();
+  }
+  changed = true;
   return true;
 }
 
 Result WifiManager::restorePersistedAfterTest(const DeviceConfig &persisted,
                                               WifiStatus &current) {
-  WiFi.disconnect(false, true);
+  driver_->disconnectStation(false, true);
   current.staIp = IPAddress();
 
   if (persisted.wifiMode == WifiMode::Ap) {
-    if (!WiFi.mode(WIFI_AP)) return networkError("failed to restore AP mode");
+    if (!driver_->setMode(WifiDriverMode::Ap)) {
+      return networkError("failed to restore AP mode");
+    }
     current.mode = WifiMode::Ap;
     current.staEnabled = false;
     current.staState = WifiLinkState::Disabled;
-    current.apIp = WiFi.softAPIP();
+    current.apIp = driver_->apIp();
     current.apEnabled = current.apIp != IPAddress(0, 0, 0, 0);
     current.apState = current.apEnabled ? WifiApState::Active : WifiApState::Failed;
     if (!current.apEnabled) {
-      const Result apResult = startSoftAp(persisted, current);
+      const Result apResult = startSoftAp(*driver_, persisted, current);
       if (!apResult.ok()) return apResult;
     }
     return current.apEnabled ? okResult() : networkError("management AP was lost");
@@ -736,36 +814,38 @@ Result WifiManager::restorePersistedAfterTest(const DeviceConfig &persisted,
 
   if (persisted.wifiMode == WifiMode::Sta || persisted.wifiMode == WifiMode::ApSta) {
     const bool retainAp = current.apEnabled || persisted.wifiMode == WifiMode::ApSta;
-    if (!WiFi.mode(retainAp ? WIFI_AP_STA : WIFI_STA)) {
+    if (!driver_->setMode(retainAp
+                              ? WifiDriverMode::ApSta
+                              : WifiDriverMode::Sta)) {
       current.staEnabled = false;
       current.staState = WifiLinkState::Failed;
       return networkError("failed to restore STA mode");
     }
-    current.apIp = WiFi.softAPIP();
+    current.apIp = driver_->apIp();
     current.apEnabled = current.apIp != IPAddress(0, 0, 0, 0);
     current.apState = current.apEnabled ? WifiApState::Active : WifiApState::Disabled;
     if (persisted.wifiMode == WifiMode::ApSta && !current.apEnabled) {
-      const Result apResult = startSoftAp(persisted, current);
+      const Result apResult = startSoftAp(*driver_, persisted, current);
       if (!apResult.ok()) return apResult;
     }
-    const Result ipResult = configureStationIp(persisted);
+    const Result ipResult = configureStationIp(*driver_, persisted);
     if (!ipResult.ok()) {
       current.staState = WifiLinkState::Failed;
       return ipResult;
     }
-    if (persisted.staSecurity == StaSecurity::Open) {
-      WiFi.begin(persisted.staSsid);
-    } else {
-      WiFi.begin(persisted.staSsid, persisted.staPassword);
-    }
-    connectStartedMs_ = millis();
+    driver_->beginStation(
+        persisted.staSsid,
+        persisted.staSecurity == StaSecurity::Open
+            ? nullptr
+            : persisted.staPassword);
+    connectStartedMs_ = clock_->nowMs();
     current.mode = current.apEnabled ? WifiMode::ApSta : WifiMode::Sta;
     current.staEnabled = true;
     current.staState = WifiLinkState::Connecting;
     return okResult();
   }
 
-  WiFi.mode(WIFI_OFF);
+  driver_->setMode(WifiDriverMode::Off);
   current = {WifiMode::Off, false, false, WifiLinkState::Disabled,
              WifiApState::Disabled, IPAddress(), IPAddress()};
   return okResult();
