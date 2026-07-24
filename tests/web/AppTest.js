@@ -36,6 +36,25 @@
     DeviceConsole.app.router && DeviceConsole.ui.dialog,
     'application public interfaces are missing'
   );
+  assert(
+    ['network', 'hardware', 'settings'].every((name) => DeviceConsole.pages[name]),
+    'page interfaces are missing after classic-script bootstrap'
+  );
+  assert(
+    ['detailRow', 'el', 'icon', 'svg', 'translated']
+      .every((name) => typeof DeviceConsole.utils.dom[name] === 'function'),
+    'DOM utility interfaces are missing after classic-script bootstrap'
+  );
+
+  const originalWifiMode = state.wifi.mode;
+  state.wifi.mode = 'off';
+  DeviceConsole.pages.network.render();
+  assert(
+    document.getElementById('networkMode').textContent === 'Off',
+    'Network runtime mode label lost off-state semantics'
+  );
+  state.wifi.mode = originalWifiMode;
+  DeviceConsole.pages.network.render();
 
   const warnings = [];
   const originalWarn = console.warn;

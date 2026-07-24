@@ -93,7 +93,8 @@ Common development commands:
 
 ```bash
 make build                       # Build the release
-make test                        # Build and run native tests
+make test                        # Build and run native, tool, and browser tests
+make test-web                    # Run frontend contracts in a headless browser
 make build COMPONENT=web         # Build only the processed embedded web input
 make build COMPONENT=demo        # Build only the static demo
 make build COMPONENT=esp         # Build only the ESP32 images

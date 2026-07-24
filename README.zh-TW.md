@@ -93,7 +93,8 @@ make deploy PORT=/dev/ttyACM0
 
 ```bash
 make build                       # 建立 release
-make test                        # 建立 release 並執行 native tests
+make test                        # 建立 release 並執行 native、工具與瀏覽器測試
+make test-web                    # 在 headless browser 執行前端契約測試
 make build COMPONENT=web         # 只建立供韌體內嵌的網頁產物
 make build COMPONENT=demo        # 只建立靜態 Demo
 make build COMPONENT=esp         # 只建立 ESP32 images

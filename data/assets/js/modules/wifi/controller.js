@@ -269,11 +269,11 @@ function bindWifi() {
   $('staIpMode').addEventListener('change', updateIpModeFields);
   $('apIpMode').addEventListener('change', updateIpModeFields);
   $('chooseNetworkButton').addEventListener('click', openScanDialog);
-  $('rescanButton').onclick = scanWifi;
-  $('scanFilter').oninput = renderScanResults;
-  $('scanResults').onclick = selectScannedNetwork;
-  $('closeScanButton').onclick = DeviceConsole.ui.dialog.close;
-  $('doneScanButton').onclick = DeviceConsole.ui.dialog.close;
+  $('rescanButton').addEventListener('click', scanWifi);
+  $('scanFilter').addEventListener('input', renderScanResults);
+  $('scanResults').addEventListener('click', selectScannedNetwork);
+  $('closeScanButton').addEventListener('click', DeviceConsole.ui.dialog.close);
+  $('doneScanButton').addEventListener('click', DeviceConsole.ui.dialog.close);
   $('wifiForm').addEventListener('input', updateWifiSaveAvailability);
   $('wifiForm').addEventListener('change', updateWifiSaveAvailability);
 }

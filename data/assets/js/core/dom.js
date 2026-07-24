@@ -53,6 +53,15 @@ function translated(tagName, key, fallback, options = {}) {
   return el(tagName, Object.assign({}, options, { attrs, text: fallback }));
 }
 
+function detailRow(labelKey, fallback, valueId) {
+  return el('div', {
+    children: [
+      translated('dt', labelKey, fallback),
+      el('dd', { id: valueId, text: '—' })
+    ]
+  });
+}
+
 function setText(id, value) {
   const node = $(id);
   if (node) node.textContent = value ?? '—';
@@ -92,6 +101,7 @@ function storagePercent(capacity) {
 }
 
 DeviceConsole.utils.dom = {
+  detailRow,
   el,
   icon,
   svg: svgEl,

@@ -76,7 +76,7 @@ function selectedWifiMode() {
   return selected ? selected.value : '';
 }
 
-function modeLabel(mode) {
+function configurableWifiModeLabel(mode) {
   return ({ ap: 'AP', sta: 'STA', ap_sta: 'AP + STA' })[mode] || mode || '—';
 }
 
@@ -177,7 +177,7 @@ function updateModeSections() {
   $('apSsid').required = showAp;
   $('apPasswordEnabled').disabled = !showAp;
   updateIpModeFields();
-  setText('selectedModeLabel', modeLabel(mode));
+  setText('selectedModeLabel', configurableWifiModeLabel(mode));
   const descriptionKey = mode === 'ap'
     ? 'apModeDescription'
     : mode === 'sta' ? 'staModeDescription' : mode === 'ap_sta' ? 'apstaModeDescription' : 'chooseConnectionMode';

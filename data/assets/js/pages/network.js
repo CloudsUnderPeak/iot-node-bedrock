@@ -1,7 +1,7 @@
 (function defineNetworkPage(app) {
-  const { el, icon, translated } = app.utils.dom;
+  const { detailRow, el, icon, translated } = app.utils.dom;
 
-  function modeLabel(mode) {
+  function runtimeModeLabel(mode) {
     return ({ ap: 'AP', sta: 'STA', ap_sta: 'AP + STA', off: 'Off' })[mode]
       || mode
       || '—';
@@ -23,15 +23,6 @@
     badge.classList.toggle('status-warning', ['connecting', 'starting'].includes(runtimeState));
     badge.classList.toggle('status-error', runtimeState === 'failed');
     badge.classList.toggle('status-inactive', runtimeState === 'disabled');
-  }
-
-  function detailRow(labelKey, fallback, valueId) {
-    return el('div', {
-      children: [
-        translated('dt', labelKey, fallback),
-        el('dd', { id: valueId, text: '—' })
-      ]
-    });
   }
 
   function endpointColumn(name, primaryId, ipId, className = '') {
@@ -148,7 +139,7 @@
     const activeCount = Number(sta.state === 'connected') + Number(ap.state === 'active');
     const mdnsAvailable = sta.state === 'connected';
 
-    setText('networkMode', modeLabel(wifi.mode));
+    setText('networkMode', runtimeModeLabel(wifi.mode));
     setText('networkStaName', sta.ssid || t('unavailable'));
     setText('networkStaIp', sta.ip);
     setText('networkApName', ap.ssid || t('unavailable'));

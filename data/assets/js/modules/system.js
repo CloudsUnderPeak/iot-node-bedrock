@@ -117,6 +117,6 @@ function bindSystem() {
   $('systemForm').addEventListener('submit', saveSystem);
   $('systemForm').addEventListener('input', updateSystemSaveAvailability);
   $('resetButton').addEventListener('click', openResetDialog);
-  $('confirmResetButton').onclick = resetSystem;
-  $('cancelResetButton').onclick = DeviceConsole.ui.dialog.close;
+  $('confirmResetButton').addEventListener('click', resetSystem);
+  $('cancelResetButton').addEventListener('click', DeviceConsole.ui.dialog.close);
 }

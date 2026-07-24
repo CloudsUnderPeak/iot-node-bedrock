@@ -1,14 +1,5 @@
 (function defineHardwarePage(app) {
-  const { el, translated } = app.utils.dom;
-
-  function detailRow(labelKey, fallback, valueId) {
-    return el('div', {
-      children: [
-        translated('dt', labelKey, fallback),
-        el('dd', { id: valueId, text: '—' })
-      ]
-    });
-  }
+  const { detailRow, el, translated } = app.utils.dom;
 
   function createDevicePanel() {
     return el('article', {

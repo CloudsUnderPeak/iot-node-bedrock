@@ -90,6 +90,16 @@ data/
 
 新增頂層頁面時，由單一 `pages/<name>.js` 擁有 markup 與 page interface，再公開到 `DeviceConsole.pages`。只有頁面內已實際出現可獨立維護的互動流程時才建立 `modules/<name>.js`，同一能力確實出現多個 view/controller 責任時才展開子目錄；不得為轉傳函式、單段 markup 或空角色建立檔案。REST path、auth header 與 envelope handling 不得散落在 page 或 module view。
 
+## Classic-script 載入與 namespace 邊界
+
+- `data/index.html` 的 classic-script 順序是目前的 runtime contract；`namespace.js` 必須先建立 `window.DeviceConsole`，`main.js` 必須最後啟動 application。`make test-web` 直接讀取這份順序，並驗證 bootstrap 後的 page、router、dialog 與 DOM utility 公開介面。
+- 明確的 composition interface 放在 `DeviceConsole`：`app.shell`、`app.router`、`pages.network`、`pages.hardware`、`pages.settings`、`ui.icons`、`ui.dialog` 與 `utils.dom`。跨 page 共用且語意相同的 DOM factory（例如 `detailRow`）也放在 `utils.dom`，不得在 owner 內各存一份。
+- 現有 core direct globals 是載入順序的一部分：state 層的 `state`／`setToken`／`setLanguage`、i18n 的 `t`／`tf`／`applyLanguage`、API/resource 層的 `api`／`reportBackgroundError`／`resources`／resource snapshot functions，以及 DOM 的 `$`／`$$`／notice／format helpers。
+- Auth、System 與 Wi-Fi feature 目前也有由 Settings、router 或 composition root 呼叫的 classic-script globals；其餘同檔 helper 雖未掛在 `window` property，仍位於 shared global lexical environment。新增 file-private 能力應優先放入 owner IIFE，新增跨檔介面應掛到對應 `DeviceConsole` owner，不得再擴張未命名的全域契約。
+- 目前各檔 top-level lexical/function 名稱沒有重複宣告；原先兩份 `detailRow` 都在 owner IIFE 內，沒有 runtime collision，但已有實作漂移風險，因此合併。Network 的 runtime mode label 必須保留 `off`，Wi-Fi 設定表單只接受 `ap`／`sta`／`ap_sta`，兩者語意不同，不合併成同一 helper。
+- 本階段不全面轉換為 IIFE／namespace。全面轉換會同時改變上述跨檔 binding 與載入契約，必須先在本文件重新定義 public/private interface、遷移順序與相容範圍，並以 actual-index browser tests 保護後才可實作；不得只為消除 global 數量做機械包裝。
+- Application event binding 統一使用 `addEventListener`；HTML inline handler 與 `onclick`／`oninput` property assignment 不作為 source pattern。
+
 ## Navigation 與 state
 
 - 正式 routes 為 `/#/network`、`/#/hardware`、`/#/settings/wifi`、`/#/settings/admin`、`/#/settings/system`。
