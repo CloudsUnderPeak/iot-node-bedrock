@@ -2,12 +2,12 @@
 
 #include <Preferences.h>
 
-#include "modules/config/model/DeviceConfig.h"
+#include "ConfigStore.h"
 
 // Thin adapter around Arduino Preferences. Keeping NVS access behind this class
 // makes the config module replaceable if we later move to ESP-IDF NVS APIs.
-class PreferencesConfigStore {
+class PreferencesConfigStore : public ConfigStore {
  public:
-  Result load(DeviceConfig &config);
-  Result save(const DeviceConfig &config);
+  Result load(DeviceConfig &config) override;
+  Result save(const DeviceConfig &config) override;
 };

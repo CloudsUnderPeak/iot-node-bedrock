@@ -90,8 +90,7 @@ Api::Response AuthEndpoints::updatePassword(const Api::Request &request) {
   if (updated.apPasswordEnabled && !runtime_->ready()) {
     return Api::problem(503, "runtime_unavailable", "runtime action scheduler unavailable");
   }
-  strlcpy(updated.adminPassword, password, sizeof(updated.adminPassword));
-  const Result saveResult = configService_->commit(updated);
+  const Result saveResult = configService_->updateAdminPassword(password, &updated);
   if (!saveResult.ok()) {
     return Api::problem(Api::statusFor(saveResult.code), "storage_error", saveResult.message);
   }

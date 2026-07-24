@@ -5,7 +5,7 @@
 #include <freertos/semphr.h>
 
 #include "model/DeviceConfig.h"
-#include "storage/PreferencesConfigStore.h"
+#include "storage/ConfigStore.h"
 
 enum class ConfigStartupState : uint8_t {
   Uninitialized,
@@ -21,15 +21,20 @@ const char *configRecoveryReasonToString(ResultCode reason);
 // loop tasks. Callers receive snapshots instead of a shared mutable pointer.
 class ConfigService {
  public:
+  explicit ConfigService(ConfigStore &store);
+
   Result begin();
   DeviceConfig snapshot() const;
   Result commit(const DeviceConfig &updated);
+  Result updateWifi(const DeviceConfig &source, DeviceConfig *committed = nullptr);
+  Result updateHostname(const char *hostname, DeviceConfig *committed = nullptr);
+  Result updateAdminPassword(const char *password, DeviceConfig *committed = nullptr);
   bool ready() const;
   ConfigStartupState startupState() const;
   ResultCode recoveryReason() const;
 
  private:
-  PreferencesConfigStore store_;
+  ConfigStore &store_;
   DeviceConfig active_{};
   mutable SemaphoreHandle_t mutex_ = nullptr;
   bool ready_ = false;
@@ -38,4 +43,5 @@ class ConfigService {
 
   bool lock() const;
   void unlock() const;
+  Result saveLocked(const DeviceConfig &updated, DeviceConfig *committed);
 };

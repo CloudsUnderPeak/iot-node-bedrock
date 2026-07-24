@@ -33,9 +33,8 @@ Api::Response SystemEndpoints::update(const Api::Request &request) {
   if (!runtime_->ready()) {
     return Api::problem(503, "runtime_unavailable", "runtime action scheduler unavailable");
   }
-  DeviceConfig updated = configService_->snapshot();
-  strlcpy(updated.hostname, hostname, sizeof(updated.hostname));
-  const Result saveResult = configService_->commit(updated);
+  DeviceConfig updated;
+  const Result saveResult = configService_->updateHostname(hostname, &updated);
   if (!saveResult.ok()) {
     return Api::problem(Api::statusFor(saveResult.code), "storage_error", saveResult.message);
   }

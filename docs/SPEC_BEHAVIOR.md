@@ -105,10 +105,10 @@ Wi-Fi 設定以 REST API 為核心，內建網頁只是 REST client。同一套�
 - 測試期間沿用目前 active AP 的 SSID、密碼與 IP，runtime 暫時切為 AP + STA；client 可經由仍在運作的 AP 查詢非同步切換狀態。AP 與 STA 共用 radio 或 channel migration 導致的短暫 transport failure 不等於 candidate 失敗。
 - Candidate STA 的成功條件是 association 完成、取得非 `0.0.0.0` IPv4，並通過目前管理 AP 與最終 AP 設定適用的 runtime subnet overlap 檢查；不要求 Internet、DNS 或 gateway 可達。
 - Candidate 使用單一 STA association，總 deadline 為 15 秒；產品語意分成三個 5 秒觀察區間，但區間交界不得重新呼叫 connect 或重設 DHCP。到期仍未成功才停止底層連線並 rollback；明確的不可恢復 driver/runtime error 可提早失敗。
-- Candidate STA 成功後才原子持久化完整 replacement。寫入失敗、STA 測試失敗或 runtime subnet 衝突都必須清除 candidate、保留舊持久化設定並恢復原 management AP。
+- Candidate STA 成功後才原子持久化 Wi-Fi replacement。持久化時只合併 Wi-Fi 欄位到最新 active config，不得覆蓋測試期間完成的 hostname 或管理密碼更新。寫入失敗、STA 測試失敗或 runtime subnet 衝突都必須清除 candidate、保留舊持久化設定並恢復原 management AP。
 - 最終 mode 為 STA 時，firmware 先發布持久化成功與 STA IP，保留 AP 5 秒 grace period 供 client 取得 terminal status，再關閉 AP。
 - 最終 mode 為 AP + STA 時，若 AP 設定未變則沿用 active AP；若 AP SSID、密碼開關或 IP 設定有變，必須等 STA 驗證與完整設定持久化成功後才最後套用。此步驟允許既有 AP client 因新 SSID、credential、IP 或 channel migration 而短暫斷線並重新連線。
-- 最後套用新 AP 失敗時，不得留下只有部分新設定生效的持久化狀態；firmware 必須 rollback 舊設定並盡力恢復原 management AP。
+- 最後套用新 AP 失敗時，不得留下只有部分新 Wi-Fi 設定生效的持久化狀態；firmware 必須只 rollback 舊 Wi-Fi 欄位、保留同期完成的其他設定更新，並盡力恢復原 management AP。
 
 ### Wi-Fi scan
 

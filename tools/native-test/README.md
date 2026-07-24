@@ -9,6 +9,7 @@
 - HTTP JSON content type, empty/malformed body, and payload-size error contract
 - User-file filename, MIME, strict size, byte Range, cursor, and console path policies
 - Typed console config staging, overlay, group/key revert, and secret replacement behavior
+- Atomic ConfigService field-group updates, concurrent mutation serialization, Wi-Fi rollback merging, and storage failure isolation
 - User-file list query, response ownership, upload/delete shape, and storage error mapping
 - Actual Auth/System/Wi-Fi endpoint failure paths with fake config, auth, Wi-Fi, and runtime dependencies
 - Exact/dynamic route parity between `ApiRouter` and HTTP registrations, including parent-route shadow protection

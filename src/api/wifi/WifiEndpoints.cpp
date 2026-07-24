@@ -125,7 +125,7 @@ Api::Response WifiEndpoints::update(const Api::Request &request) {
     return Api::accepted(Api::json(data), "wifi transition started");
   }
 
-  const Result saveResult = configService_->commit(updated);
+  const Result saveResult = configService_->updateWifi(updated);
   if (!saveResult.ok()) {
     return Api::problem(Api::statusFor(saveResult.code), "storage_error", saveResult.message);
   }

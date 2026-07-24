@@ -7,7 +7,7 @@
 - `main.cpp` 是唯一 composition root，直接擁有具體 service、Arduino `setup()`／`loop()`、boot order 與每個 tick 的 poll order。
 - 只供 `main.cpp` 使用的 service instances、readiness flags 與 log helper 放 anonymous namespace，不另外建立只有一個使用者的 `FirmwareApp` wrapper。
 - Poll 順序固定為 runtime command、Wi-Fi state、網路服務同步、captive DNS、console、heartbeat。
-- 不建立 service locator、通用 application framework 或為單一實作額外增加 interface。
+- 不建立 service locator 或通用 application framework。Interface 只用在具有故障注入或 host test 需求的硬體／持久化邊界，不為一般單一實作額外建立抽象層。
 
 ```text
 HTTP ──┐
@@ -35,7 +35,7 @@ Arduino loop <──────────────────────
 | `api/system/*` | `/api/system` 與 `/api/system/*` endpoints。 |
 | `api/wifi/*` | `/api/wifi`、`/api/wifi/*` endpoints 與 typed payload mapping。 |
 | `modules/runtime/RuntimeActionScheduler.*` | 接收跨 task command，由 loop 唯一執行 Wi-Fi apply 或 restart。 |
-| `modules/config/ConfigService.*` | active config 的唯一 owner；提供同步 snapshot、validated commit 與 reset。 |
+| `modules/config/ConfigService.*` | active config 的唯一 owner；提供同步 snapshot、完整 commit 與型別化原子欄位群組更新。 |
 | `modules/config/model/*` | Config type、factory defaults、scalar/cross-field validation 與 IPv4 計算。 |
 | `modules/config/storage/*` | NVS schema、雙 slot 儲存、read-back verification 與 active slot commit。 |
 | `modules/wifi/WifiManager.*` | non-blocking STA/AP runtime state machine、單一 RAM STA connection transaction 與同步 status snapshot。 |
@@ -89,6 +89,8 @@ Arduino loop <──────────────────────
 ## Config persistence
 
 - `ConfigService` 是唯一 active config owner；其他模組只保存 service pointer 並取得 value snapshot。
+- Production 由 `main.cpp` 將 `PreferencesConfigStore` 注入 `ConfigService`；`ConfigStore` interface 是持久化故障注入與 host test 的窄邊界，不承載 business rule。
+- 一般 endpoint 只能使用 `updateWifi()`、`updateHostname()` 或 `updateAdminPassword()`：每個方法在同一個 service mutex 內從最新 active config 合併指定欄位群組、驗證、持久化並發布。完整 `commit()` 只供 boot/self-test 等明確的完整替換流程。
 - NVS 不保存整個 C++ struct/blob，也沒有 `kConfigBlobKey`。
 - Current schema 使用 `devcfg_a`、`devcfg_b` 兩個 per-key slot，以及 `devcfg_meta/active` marker。
 - Save 寫入 inactive slot，逐欄完成後最後寫 schema marker，再 read-back 驗證，最後切換 active marker；失敗時 active config 不更新。
@@ -104,7 +106,7 @@ Arduino loop <──────────────────────
 
 | 狀態 | Owner / 同步方式 |
 | --- | --- |
-| Active `DeviceConfig` | `ConfigService` mutex；snapshot copy、commit 全程序列化。 |
+| Active `DeviceConfig` | `ConfigService` mutex；snapshot copy、完整 commit 與鎖內 field-group read-modify-write 全程序列化。 |
 | Auth token | `AuthService` mutex；登入、驗證、撤銷不可競爭。 |
 | Runtime actions | `RuntimeActionScheduler` critical section；同類 action 合併，HTTP/serial producer，loop consumer。 |
 | `WifiStatus` | `WifiManager` critical section；讀者取得完整 snapshot。 |
@@ -123,7 +125,7 @@ Critical section 內不得執行 NVS、JSON、Wi-Fi、Serial 或其他長操作�
 - Connection state 以 mutex 保護 candidate 與內部 transaction id；mutex／critical section 內不得呼叫 NVS、Wi-Fi driver、JSON 或 Serial。Terminal failure 清除 candidate credential，公開狀態只映射為 `idle`、`connecting`、`connected`、`failed`。
 - `WifiManager` 啟動 SoftAP 時，DHCP 必須把 AP IP 發布為 DNS server，並在 framework 支援時發布 DHCP captive portal URI；URI 發布失敗不得關閉仍可由 AP IP 直接管理的 AP。
 - Candidate `poll()` 使用單一 association 與 15 秒 deadline；三個 5 秒觀察區間不重啟 driver connect。它同時處理目前／最終 AP subnet overlap、commit 後的 5 秒 STA grace、AP+STA 最後 AP reconfigure、NVS rollback 與舊 AP runtime restore。Application timeout 必須先停止底層 STA connect，再發布 `failed`，避免 ESP-IDF 持續以 connecting state 拒絕 scan。
-- `RuntimeActionScheduler` 在 candidate verified 後 commit 完整 candidate；final AP apply 失敗時再 commit rollback snapshot。Candidate transaction active 時，一般 coalesced Wi-Fi apply 必須延後，不能用完整 `apply()` 中斷驗證。
+- `RuntimeActionScheduler` 在 candidate verified 後以 `ConfigService::updateWifi()` 把 candidate 的 Wi-Fi 欄位合併到最新 active config；final AP apply 失敗時也只以同一入口回復 rollback snapshot 的 Wi-Fi 欄位。Candidate transaction active 時，一般 coalesced Wi-Fi apply 必須延後，不能用完整 `apply()` 中斷驗證。
 - 狀態改變由 `main.cpp` 的 loop 統一 restart mDNS/captive DNS；mDNS 只在 STA connected，captive DNS 只在 AP active。
 - HTTP captive fallback 必須以 TCP connection 的 local IP 判斷 request 是否由 AP 介面抵達，不得只因 runtime 有 AP IP 就攔截 STA LAN request。
 - API 必須區分 persisted `configured_mode` 與目前 runtime `mode`。
@@ -131,7 +133,7 @@ Critical section 內不得執行 NVS、JSON、Wi-Fi、Serial 或其他長操作�
 
 ## 測試、logging 與嵌入式限制
 
-- Native test 唯一入口為 `tools/native-test/test_native.sh`；目前測試 config／IPv4 validation、Wi-Fi payload、response codec、HTTP JSON transport parsing、user filename／MIME／Range／cursor／inspection path、console config staging，以及 exact／dynamic Router／HTTP route parity。Regex parity 只視為 route registration lint，不代表 handler、authorization、filesystem 或 async disconnect integration coverage。
+- Native test 唯一入口為 `tools/native-test/test_native.sh`；目前測試 config／IPv4 validation、ConfigService 原子欄位群組更新與故障隔離、Wi-Fi payload、response codec、HTTP JSON transport parsing、user filename／MIME／Range／cursor／inspection path、console config staging，以及 exact／dynamic Router／HTTP route parity。Regex parity 只視為 route registration lint，不代表 handler、authorization、filesystem 或 async disconnect integration coverage。
 - Firmware runtime 變更至少對既有 verified `build/web/` 執行 `make build COMPONENT=esp`；需同時重建 frontend 時執行預設 `make build`，使整包 app image 包含同一版本的前端。
 - `data/` 是 frontend source，`tools/web-build/` 依 target 獨立產生與驗證正式 embedded input `build/web/` 或靜態 demo `build/demo/`；`tools/release-build/` 只消費 `build/web/` 並管理 generated header 與 `build/esp-image/`。
 - Flash 必須先驗證 `build/esp-image/manifest.json`，並只使用該資料夾內的 discrete images；不得在 flash 時改用 `.pio/` 暫存 image。Manifest 必須包含 `userdata` offset／size／reserve，驗證器必須拒絕任何覆寫該範圍的 release image。

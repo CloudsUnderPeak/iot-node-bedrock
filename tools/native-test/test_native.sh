@@ -53,6 +53,18 @@ g++ -std=c++17 -Wall -Wextra -Werror \
 
 "$build_dir/config-staging-test"
 
+g++ -std=c++17 -Wall -Wextra -Werror -pthread \
+  -I"$project_dir/tests/native/stubs" \
+  -I"$project_dir/src" \
+  "$project_dir/tests/native/ConfigServiceTest.cpp" \
+  "$project_dir/src/modules/config/ConfigService.cpp" \
+  "$project_dir/src/modules/config/model/DeviceConfig.cpp" \
+  "$project_dir/src/modules/config/model/DeviceConfigValidation.cpp" \
+  "$project_dir/src/modules/config/model/StrictIpv4.cpp" \
+  -o "$build_dir/config-service-test"
+
+"$build_dir/config-service-test"
+
 g++ -std=c++17 -Wall -Wextra -Werror \
   -I"$project_dir/tests/native/endpoint_stubs" \
   -I"$project_dir/tests/native/stubs" \
@@ -190,27 +202,27 @@ scheduler = (project / "src/modules/runtime/RuntimeActionScheduler.cpp").read_te
 if "xQueue" in scheduler or "command queue is full" in scheduler:
     print("Runtime actions must coalesce instead of using a fallible FIFO", file=sys.stderr)
     raise SystemExit(1)
-for required in ("commitVerifiedWifiConnection", "prepareTestCommit", "configService_->commit", "finishTestCommit"):
+for required in ("commitVerifiedWifiConnection", "prepareTestCommit", "configService_->updateWifi", "finishTestCommit"):
     if required not in scheduler:
         print(f"Runtime must internally persist verified Wi-Fi credentials: {required}", file=sys.stderr)
         raise SystemExit(1)
 
 wifi_endpoints = (project / "src/api/wifi/WifiEndpoints.cpp").read_text()
 wifi_update = wifi_endpoints[ wifi_endpoints.index("Api::Response WifiEndpoints::update") : wifi_endpoints.index("Api::Response WifiEndpoints::reconnect") ]
-if not wifi_update.index("runtime_->ready()") < wifi_update.index("configService_->commit") < wifi_update.index("scheduleWifiApply"):
+if not wifi_update.index("runtime_->ready()") < wifi_update.index("configService_->updateWifi") < wifi_update.index("scheduleWifiApply"):
     print("Wi-Fi update must preflight runtime before commit and schedule after commit", file=sys.stderr)
     raise SystemExit(1)
 
 system_endpoints = (project / "src/api/system/SystemEndpoints.cpp").read_text()
 system_update = system_endpoints[ system_endpoints.index("Api::Response SystemEndpoints::update") : system_endpoints.index("Api::Response SystemEndpoints::reset") ]
 system_reset = system_endpoints[system_endpoints.index("Api::Response SystemEndpoints::reset") :]
-if not system_update.index("runtime_->ready()") < system_update.index("configService_->commit") < system_update.index("scheduleWifiApply"):
+if not system_update.index("runtime_->ready()") < system_update.index("configService_->updateHostname") < system_update.index("scheduleWifiApply"):
     print("System update must preflight runtime before commit and schedule after commit", file=sys.stderr)
     raise SystemExit(1)
 
 auth_endpoints = (project / "src/api/auth/AuthEndpoints.cpp").read_text()
 password_update = auth_endpoints[auth_endpoints.index("Api::Response AuthEndpoints::updatePassword") :]
-if not password_update.index("runtime_->ready()") < password_update.index("configService_->commit") < password_update.index("invalidateSession") < password_update.index("scheduleWifiApply"):
+if not password_update.index("runtime_->ready()") < password_update.index("configService_->updateAdminPassword") < password_update.index("invalidateSession") < password_update.index("scheduleWifiApply"):
     print("Password update must preflight AP apply before commit and invalidate after commit", file=sys.stderr)
     raise SystemExit(1)
 if not system_reset.index("runtime_->ready()") < system_reset.index("storageLifecycle_->requestReset") < system_reset.index("scheduleSystemReset"):

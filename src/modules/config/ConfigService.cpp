@@ -1,5 +1,30 @@
 #include "ConfigService.h"
 
+#include <cstring>
+
+namespace {
+void copyWifiFields(const DeviceConfig &source, DeviceConfig &target) {
+  target.wifiMode = source.wifiMode;
+  memcpy(target.staSsid, source.staSsid, sizeof(target.staSsid));
+  memcpy(target.staPassword, source.staPassword, sizeof(target.staPassword));
+  target.staSecurity = source.staSecurity;
+  target.staIpMode = source.staIpMode;
+  memcpy(target.staIpAddress, source.staIpAddress, sizeof(target.staIpAddress));
+  memcpy(target.staIpGateway, source.staIpGateway, sizeof(target.staIpGateway));
+  memcpy(target.staIpNetmask, source.staIpNetmask, sizeof(target.staIpNetmask));
+  memcpy(target.staDns1, source.staDns1, sizeof(target.staDns1));
+  memcpy(target.staDns2, source.staDns2, sizeof(target.staDns2));
+  memcpy(target.apSsid, source.apSsid, sizeof(target.apSsid));
+  target.apPasswordEnabled = source.apPasswordEnabled;
+  target.apIpMode = source.apIpMode;
+  memcpy(target.apIpAddress, source.apIpAddress, sizeof(target.apIpAddress));
+  memcpy(target.apIpNetmask, source.apIpNetmask, sizeof(target.apIpNetmask));
+  target.fallbackToAp = source.fallbackToAp;
+}
+}  // namespace
+
+ConfigService::ConfigService(ConfigStore &store) : store_(store) {}
+
 const char *configStartupStateToString(ConfigStartupState state) {
   switch (state) {
     case ConfigStartupState::Uninitialized: return "uninitialized";
@@ -75,13 +100,50 @@ Result ConfigService::commit(const DeviceConfig &updated) {
   if (!lock()) {
     return storageError("config service unavailable");
   }
-  const Result saveResult = store_.save(updated);
-  if (saveResult.ok()) {
-    active_ = updated;
-    ready_ = true;
-  }
+  const Result saveResult = saveLocked(updated, nullptr);
   unlock();
   return saveResult;
+}
+
+Result ConfigService::updateWifi(const DeviceConfig &source, DeviceConfig *committed) {
+  if (!lock()) {
+    return storageError("config service unavailable");
+  }
+  DeviceConfig updated = active_;
+  copyWifiFields(source, updated);
+  const Result result = saveLocked(updated, committed);
+  unlock();
+  return result;
+}
+
+Result ConfigService::updateHostname(const char *hostname, DeviceConfig *committed) {
+  const Result validation = validateHostnameValue(hostname);
+  if (!validation.ok()) {
+    return validation;
+  }
+  if (!lock()) {
+    return storageError("config service unavailable");
+  }
+  DeviceConfig updated = active_;
+  strlcpy(updated.hostname, hostname, sizeof(updated.hostname));
+  const Result result = saveLocked(updated, committed);
+  unlock();
+  return result;
+}
+
+Result ConfigService::updateAdminPassword(const char *password, DeviceConfig *committed) {
+  const Result validation = validateAdminPasswordValue(password);
+  if (!validation.ok()) {
+    return validation;
+  }
+  if (!lock()) {
+    return storageError("config service unavailable");
+  }
+  DeviceConfig updated = active_;
+  strlcpy(updated.adminPassword, password, sizeof(updated.adminPassword));
+  const Result result = saveLocked(updated, committed);
+  unlock();
+  return result;
 }
 
 bool ConfigService::ready() const {
@@ -102,4 +164,21 @@ bool ConfigService::lock() const {
 
 void ConfigService::unlock() const {
   xSemaphoreGive(mutex_);
+}
+
+Result ConfigService::saveLocked(const DeviceConfig &updated, DeviceConfig *committed) {
+  const Result validation = validateDeviceConfig(updated);
+  if (!validation.ok()) {
+    return validation;
+  }
+  const Result saveResult = store_.save(updated);
+  if (!saveResult.ok()) {
+    return saveResult;
+  }
+  active_ = updated;
+  ready_ = true;
+  if (committed != nullptr) {
+    *committed = updated;
+  }
+  return saveResult;
 }

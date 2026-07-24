@@ -93,7 +93,7 @@ void RuntimeActionScheduler::commitVerifiedWifiConnection() {
   const Result prepareResult = wifiManager_->prepareTestCommit(status.testId, candidate);
   if (!prepareResult.ok()) return;
 
-  const Result saveResult = configService_->commit(candidate);
+  const Result saveResult = configService_->updateWifi(candidate);
   wifiManager_->finishTestCommit(status.testId, saveResult.ok());
   Serial.printf("wifi connect: credential verified, save: %s (%u)\n",
                 saveResult.message,
@@ -108,7 +108,7 @@ void RuntimeActionScheduler::rollbackFailedWifiTransition() {
   const Result prepareResult = wifiManager_->prepareTestRollback(status.testId, previous);
   if (!prepareResult.ok()) return;
 
-  const Result saveResult = configService_->commit(previous);
+  const Result saveResult = configService_->updateWifi(previous);
   wifiManager_->finishTestRollback(status.testId, saveResult.ok());
   Serial.printf("wifi transition: rollback save: %s (%u)\n",
                 saveResult.message,
