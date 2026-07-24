@@ -1,6 +1,8 @@
 # Native test
 
 `test_native.sh` uses the host `g++` compiler to build firmware logic that can run without an ESP32. No development board is required.
+After the compiled suites pass, it runs the plain-Python source contract checks
+from `contract_checks.py`.
 
 ## Test coverage
 
