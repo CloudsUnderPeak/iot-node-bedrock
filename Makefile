@@ -10,7 +10,7 @@ BUILD_COMPONENTS := release web demo esp all
 VERIFY_COMPONENTS := release web demo esp all
 CLEAN_COMPONENTS := all release web demo esp
 
-.PHONY: help build verify clean test deploy flash
+.PHONY: help build verify clean test test-web deploy flash
 
 validate-component = $(if $(filter $(1),$(2)),,$(error Invalid COMPONENT '$(1)'; choose one of: $(2)))
 
@@ -19,7 +19,8 @@ help:
 		'make build [COMPONENT=...]  Build release (default), web, demo, esp, or all.' \
 		'make verify [COMPONENT=...] Verify release (default), web, demo, esp, or all.' \
 		'make clean [COMPONENT=...]  Clean all (default), release, web, demo, or esp.' \
-		'make test                   Build the release and run native tests.' \
+		'make test                   Build the release and run native/browser tests.' \
+		'make test-web               Run source frontend tests in headless Chrome/Edge.' \
 		'make deploy PORT=<port>     Clean, build, verify, and flash web plus ESP32 images.' \
 		'make flash PORT=<port>      Flash verified files already under build/esp-image.' \
 		'' \
@@ -51,7 +52,11 @@ clean:
 
 test:
 	+@$(MAKE) --no-print-directory build COMPONENT=release
+	+@$(MAKE) --no-print-directory test-web
 	PIO_ENV="$(PIO_ENV)" bash tools/native-test/test_native.sh
+
+test-web:
+	$(PYTHON) tools/web-test/run.py
 
 deploy:
 	@if [ -z "$(strip $(PORT))" ]; then \

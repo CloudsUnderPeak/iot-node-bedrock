@@ -35,7 +35,9 @@ function finishWifiTransitionFailure(generation, messageKey) {
   preserveMessage();
   showWifiRecovery('wifiReconnectHelp');
   invalidateResourceRequests('wifi');
-  refreshWifiSnapshot({ formSync: 'none' }).then(preserveMessage).catch(() => {});
+  refreshWifiSnapshot({ formSync: 'none' })
+    .then(preserveMessage)
+    .catch((error) => reportBackgroundError('Wi-Fi rollback refresh', error));
 }
 
 async function pollWifiTransition({
@@ -75,16 +77,22 @@ async function pollWifiTransition({
           if (generation === wifiStatusPollGeneration && $('wifiSaveState')) {
             setText('wifiSaveState', message);
           }
-        }).catch(() => {});
+        }).catch((error) => reportBackgroundError('Wi-Fi terminal refresh', error));
         return;
       }
       if (status.state === 'failed') {
         finishWifiTransitionFailure(generation, 'wifiRollbackComplete');
         return;
       }
-    } catch (_) {
+    } catch (error) {
       // The retained AP can briefly miss a request; retry within the bounded
-      // window before asking the user to reconnect manually.
+      // window before asking the user to reconnect manually. Transport errors
+      // are expected here; API contract errors remain diagnostic.
+      reportBackgroundError(
+        'Wi-Fi transition polling',
+        error,
+        ['transport_error']
+      );
     }
     await new Promise((resolve) => window.setTimeout(resolve, WIFI_TRANSITION_POLL_MS));
   }
@@ -127,7 +135,10 @@ function retryWifiStatus(configuredMode, attempt = 0, generation = wifiStatusPol
       if (failed) setNotice(t('wifiApplyFailed'), true);
       else setTransientNotice(t('wifiConnectionReady'));
       showWifiRecovery(failed ? 'wifiReconnectHelp' : 'wifiRecoveryAvailable');
-    } catch (_) {
+    } catch (error) {
+      // A network handoff can make transport failures transient. Unexpected
+      // API errors are logged without request bodies or credentials.
+      reportBackgroundError('Wi-Fi status retry', error, ['transport_error']);
       retryWifiStatus(configuredMode, attempt + 1, generation);
     }
   }, delays[attempt]);

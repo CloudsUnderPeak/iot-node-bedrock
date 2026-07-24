@@ -242,6 +242,7 @@ Settings 只有有效 session 才可見，所有寫入或控制 request 都帶 B
 - Captive portal 小視窗仍可完成基本 Wi-Fi 設定。
 - Input、select、checkbox 都有 label；鍵盤可完成導覽、登入及設定。
 - Focus 與 active navigation 清楚可見。
+- Dialog 開啟時背景內容必須 inert，`Tab`／`Shift+Tab` 焦點限制在目前 dialog；關閉後焦點回到原觸發控制。既有 `Escape` 與 backdrop close 行為維持不變。
 - 標題層級合理，動態字串插入 HTML 前 escape。
 
 ## 視覺與語言

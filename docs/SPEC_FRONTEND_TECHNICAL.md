@@ -70,7 +70,7 @@ data/
 - `app/shell.js`：擁有 sidebar、topbar、notice、mobile navigation 與唯一 `pageHost`；只處理全域 chrome，不含 Network、Hardware 或 Settings 內部 markup。
 - `app/router.js`：從 `DeviceConsole.pages` 取得 page 公開介面，解析 hash、驗證 Settings session、切換 page lifecycle、同步 history/menu/heading；不得渲染頁面內部欄位。固定三頁不另建 registry abstraction。
 - `core/state.js`：跨 view runtime state，以及 language/token 的 localStorage access。
-- `core/api/client.js`：REST envelope、JSON request、Bearer token 與 transport error normalization。
+- `core/api/client.js`：REST envelope、JSON request、Bearer token 與 transport error normalization；共用 background error reporter 只記錄 operation、code 與 status，不記錄 request body、token、password 或 server message。
 - `core/api/resources.js`：依 device、storage、Wi-Fi、auth 與 system resource 集中 REST path、method 與 request shape。
 - `core/resource-store.js`：管理 resource reader、request version 與 server snapshot commit；module 不得反向依賴 `main.js` 取得這些能力。
 - `core/dom.js`：小型 DOM factory、notice 與 format helper；以 `createElement`、`textContent`、attribute 與 child node 組裝介面，不保存 HTML markup 字串。
@@ -78,7 +78,7 @@ data/
 - `pages/network.js`、`pages/hardware.js`：各自以 DOM factory 擁有 page structure、read-only state rendering 與 mount/unmount 介面，不直接持有 REST path；Hardware 依 storage resource 的 fixed regions、flash partitions、app／frontend sizes、app available、32 KiB `user_nvs`、coredump、filesystem reserve 與 user upload quota組成兩條共用 palette 的分段長條圖。Image space 的系統使用空間不計 `user.limits.reserved_bytes`；File storage 將它顯示為檔案緩衝空間，而可用空間直接使用 `user.limits.max_upload_bytes`。圖例的色塊與 i18n 文字必須使用分離子節點，避免 `applyLanguage()` 的 `textContent` 更新刪除色塊；segment tooltip 與 ARIA label 在 render 時依目前語言重建。Flash partitions 只參與容量計算，不另外渲染 Partition layout 卡片。
 - `pages/settings.js`：擁有 Settings tabs 與 Wi-Fi/Admin/System 的 page markup，並在 mount 時組裝對應 feature controller。三個子頁共用同一個授權與 lifecycle，現階段不再拆成只包一小段 markup 的 entry 檔。
 - `ui/icons.js`：以 DOM descriptor 保存全站共用的本地 SVG symbol，啟動時掛到 document；轉換檔案位置時必須保留既有 symbol 的 viewBox、子節點順序、path data 與 fill/stroke attribute，不得順便簡化或重畫。SVG path data 可不受一般 JavaScript 行寬限制。
-- `ui/dialog.js`：只建立共用 dialog host/backdrop 並管理 add/open/close lifecycle，不包含產品能力的 dialog structure 或事件。
+- `ui/dialog.js`：只建立共用 dialog host/backdrop 並管理 add/open/close lifecycle，不包含產品能力的 dialog structure 或事件。Open 時保存觸發控制、隔離背景並限制 Tab focus，close 時解除 inert 並還原焦點；Escape/backdrop 的產品路由決策仍由 router 負責。
 - `modules/`：只保存有實際互動流程的產品能力；簡單能力維持單一 `modules/<name>.js`，不為一個檔案額外建立同名子目錄。
 - `modules/auth.js`：session verify、login/logout、password change，並擁有 login dialog structure。
 - `modules/system.js`：hostname update 與完整 factory-reset confirmation/request，並擁有 reset dialog structure；完整 reset 呼叫 `/api/system/reset`，文案必須包含使用者檔案也會清除。
@@ -193,6 +193,7 @@ data/
 - 執行 `make build COMPONENT=demo` 與 `make verify COMPONENT=demo`，確認靜態 demo 保留 mock flag 與 adapter；GitHub Pages workflow 變更時檢查 YAML syntax 及官方 action contract。
 - 至少檢查 360、390、768、1280 px viewport 的整頁 overflow。
 - 檢查 keyboard navigation、focus、live region 與動態字串 escape。
+- `make test-web` 必須以 actual `data/index.html` classic-script 順序執行 headless browser contracts，涵蓋 ResourceStore stale response、formal/mock API client 邊界、login/session/password、dialog focus lifecycle 與 Wi-Fi safe-transition stale protection；暫存 harness/profile 只寫入 ignored `tmp/web-tests/`。
 - 檢查正式資源沒有 remote dependency。
 - 最終整合以真實裝置 HTTP 驗證公開狀態、session、scan、save、password、hostname 與 reset。
 - 所有日期結果與未通過項目記在 `tmp/verification/`，不得把執行狀態混入規格。

@@ -54,6 +54,8 @@
   }
 
   function refreshCurrentPage() {
+    // refreshResources already presents a user-facing error for this explicit
+    // action, so the terminal rejection is intentionally consumed here.
     return refreshResources(resourcesForCurrentPage()).catch(() => {});
   }
 
@@ -77,7 +79,7 @@
     app.app.router.start();
     refreshResources(['device', 'wifi', 'storage', 'auth'], {
       formSync: 'force'
-    }).catch(() => {});
+    }).catch((error) => reportBackgroundError('initial resource refresh', error));
   }
 
   window.refreshResources = refreshResources;

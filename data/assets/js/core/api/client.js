@@ -33,3 +33,12 @@ async function api(path, options = {}) {
   }
   return payload.data || {};
 }
+
+function reportBackgroundError(context, error, expectedCodes = []) {
+  const code = error && error.code ? error.code : '';
+  if (expectedCodes.includes(code)) return;
+  console.warn(`[DeviceConsole] ${context}`, {
+    code,
+    status: error && Number.isFinite(error.status) ? error.status : 0
+  });
+}
