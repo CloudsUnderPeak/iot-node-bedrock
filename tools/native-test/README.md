@@ -15,6 +15,7 @@ from `contract_checks.py`.
 - PreferencesConfigStore empty/active/fallback slots, every write/marker failure, readback mismatch, unsupported schema, and corruption
 - Actual AuthService login, token rotation, logout, password/reboot lifecycle, and concurrent operations
 - Actual WifiManager timeout, IPv4 readiness, disconnect, subnet overlap, commit/finalize/rollback failure, grace period, and transition blocking state paths with fake driver and clock
+- FreeRTOS semaphore guard acquisition and destructor release lifecycle
 - User-file list query, response ownership, upload/delete shape, and storage error mapping
 - Actual Auth/System/Wi-Fi endpoint failure paths with fake config, auth, Wi-Fi, and runtime dependencies
 - Runtime authorization matrix for every exact ApiRouter route and dynamic user-file upload/download/delete paths

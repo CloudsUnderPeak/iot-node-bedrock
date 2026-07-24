@@ -75,27 +75,54 @@ void printWifiStatus(const WifiStatus &status) {
                 status.apIp.toString().c_str());
 }
 
+void printHeartbeatField(const char *name, const char *value) {
+  Serial.print(", ");
+  Serial.print(name);
+  Serial.print('=');
+  Serial.print(value);
+}
+
+void printHeartbeatField(const char *name, uint32_t value) {
+  Serial.print(", ");
+  Serial.print(name);
+  Serial.print('=');
+  Serial.print(value);
+}
+
 void printHeartbeat() {
   const WifiStatus status = wifiManager.status();
-  Serial.printf("alive tick=%u, free_heap=%u, config=%s, config_state=%s, config_recovery=%s, wifi=%s, http=%s, auth=%s, console=%s, captive_dns=%s, assets=%s, flash_layout=%s, userdata=%s, mdns=%s, wifi_mode=%s, sta_state=%s, sta_ip=%s, ap_ip=%s\n",
-                tick++,
-                ESP.getFreeHeap(),
-                readyLabel(configReady),
-                configStartupStateToString(configService.startupState()),
-                configRecoveryReasonToString(configService.recoveryReason()),
-                readyLabel(wifiHealthy(status)),
-                readyLabel(apiServer.started()),
-                readyLabel(authReady),
-                readyLabel(consoleReady),
-                captiveDnsService.running() ? captiveDnsService.captiveIp().toString().c_str() : "disabled",
-                readyLabel(assetsReady),
-                readyLabel(flashStorageReady),
-                readyLabel(userDataReady),
-                mdnsService.running() ? mdnsService.hostName() : "disabled",
-                wifiModeToString(status.mode),
-                wifiLinkStateToString(status.staState),
-                status.staIp.toString().c_str(),
-                status.apIp.toString().c_str());
+  const String captiveIp = captiveDnsService.running()
+                               ? captiveDnsService.captiveIp().toString()
+                               : String("disabled");
+  const String staIp = status.staIp.toString();
+  const String apIp = status.apIp.toString();
+
+  Serial.print("alive tick=");
+  Serial.print(tick++);
+  printHeartbeatField("free_heap", ESP.getFreeHeap());
+  printHeartbeatField("config", readyLabel(configReady));
+  printHeartbeatField(
+      "config_state",
+      configStartupStateToString(configService.startupState()));
+  printHeartbeatField(
+      "config_recovery",
+      configRecoveryReasonToString(configService.recoveryReason()));
+  printHeartbeatField("wifi", readyLabel(wifiHealthy(status)));
+  printHeartbeatField("http", readyLabel(apiServer.started()));
+  printHeartbeatField("auth", readyLabel(authReady));
+  printHeartbeatField("console", readyLabel(consoleReady));
+  printHeartbeatField("captive_dns", captiveIp.c_str());
+  printHeartbeatField("assets", readyLabel(assetsReady));
+  printHeartbeatField("flash_layout", readyLabel(flashStorageReady));
+  printHeartbeatField("userdata", readyLabel(userDataReady));
+  printHeartbeatField(
+      "mdns",
+      mdnsService.running() ? mdnsService.hostName() : "disabled");
+  printHeartbeatField("wifi_mode", wifiModeToString(status.mode));
+  printHeartbeatField("sta_state", wifiLinkStateToString(status.staState));
+  printHeartbeatField("sta_ip", staIp.c_str());
+  printHeartbeatField("ap_ip", apIp.c_str());
+  Serial.println();
 }
 }  // namespace
 

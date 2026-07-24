@@ -2,6 +2,8 @@
 
 #include <WiFi.h>
 
+#include "core/SemaphoreGuard.h"
+
 namespace {
 const char *encryptionTypeToString(wifi_auth_mode_t authMode) {
   switch (authMode) {
@@ -27,7 +29,8 @@ Result WifiScanner::begin(WifiRadio *radio) {
 
 WifiScanResult WifiScanner::scan() {
   WifiScanResult outcome;
-  if (mutex_ == nullptr || xSemaphoreTake(mutex_, portMAX_DELAY) != pdTRUE) {
+  SemaphoreGuard scanGuard(mutex_, portMAX_DELAY);
+  if (!scanGuard.locked()) {
     outcome.result = networkError("wifi scan unavailable");
     return outcome;
   }
@@ -37,14 +40,12 @@ WifiScanResult WifiScanner::scan() {
     const uint32_t remainingMs = kMinIntervalMs - (now - lastCompletedMs_);
     outcome.result = unsupported("wifi scan rate limited");
     outcome.retryAfterSeconds = (remainingMs + 999U) / 1000U;
-    xSemaphoreGive(mutex_);
     return outcome;
   }
 
   WifiRadioGuard radioGuard(radio_, portMAX_DELAY);
   if (!radioGuard.locked()) {
     outcome.result = networkError("Wi-Fi radio unavailable");
-    xSemaphoreGive(mutex_);
     return outcome;
   }
 
@@ -53,7 +54,6 @@ WifiScanResult WifiScanner::scan() {
   lastCompletedMs_ = millis();
   if (networkCount < 0) {
     outcome.result = networkError("wifi scan failed");
-    xSemaphoreGive(mutex_);
     return outcome;
   }
 
@@ -90,6 +90,5 @@ WifiScanResult WifiScanner::scan() {
     network.hidden = network.ssid.length() == 0;
   }
   WiFi.scanDelete();
-  xSemaphoreGive(mutex_);
   return outcome;
 }

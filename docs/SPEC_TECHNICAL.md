@@ -25,7 +25,8 @@ Arduino loop <──────────────────────
 
 | 模組 | 責任 |
 | --- | --- |
-| `src/main.cpp` | Service 組裝、boot、主迴圈順序與服務健康 log；不實作 feature business rule。 |
+| `src/main.cpp` | Service 組裝、boot、主迴圈順序與服務健康 log；heartbeat 逐欄輸出，避免單一長 format string／argument list，不實作 feature business rule。 |
+| `core/SemaphoreGuard.h` | FreeRTOS semaphore 的窄 RAII guard；優先用於具有多個 early return 的短生命週期 lock。 |
 | `api/ApiRouter.*` | 透過 `ApiRouterDeps` 一次接收必備 reference，並在單一檔案直接列出 method、完整 URL、auth 與 endpoint 呼叫。 |
 | `api/shared/*` | Transport-neutral types、response/JSON serialization 與 JSON reader。 |
 | `api/alive/*` | `GET /api/alive`。 |
@@ -112,7 +113,7 @@ Arduino loop <──────────────────────
 | Auth token | `AuthService` mutex；登入、驗證、撤銷不可競爭。 |
 | Runtime actions | `RuntimeActionScheduler` critical section；同類 action 合併，HTTP/serial producer，loop consumer。 |
 | `WifiStatus` | `WifiManager` critical section；讀者取得完整 snapshot。 |
-| Wi-Fi scan/cooldown | `WifiScanner` mutex。 |
+| Wi-Fi scan/cooldown | `WifiScanner` mutex；scan scope 使用 `SemaphoreGuard` 確保所有 early return 釋放。 |
 | Arduino Wi-Fi driver | `WifiRadio` mutex；scan 與 state-machine driver call 不同時執行。`WifiManager` 只依賴可注入的 `WifiDriver`／`MonotonicClock`，production adapter 才接觸 Arduino `WiFi`／`millis()`。 |
 | User-data filesystem | `UserDataStorage` binary semaphore；所有 file／inspection operation non-blocking serialize，active session 由 session id 驗證。 |
 | Console staged config | `ConsoleConfigCommand`／`ConfigStaging`，只在 console runtime RAM；dirty bitset 與 fixed-size secret buffers。 |
@@ -144,4 +145,5 @@ Critical section 內不得執行 NVS、JSON、Wi-Fi、Serial 或其他長操作�
 - Flash/monitor 前必須重新確認 serial port；不得猜測 GPIO、USB、partition、flash 或 board-specific 設定。
 - Self-test 預設關閉；臨時 firmware hook 在整合前刪除。
 - Serial/API/log 不得輸出 admin password、Wi-Fi password、token、MAC 或其他本機識別資料到可重用文件。
+- Arduino `String` 仍用於 framework transport、JSON response 與短生命週期 token；沒有長期 heap/fragmentation 量測證據前不做全面機械替換，優先維持現有 bounded input 與 secret clearing。
 - Build、upload、monitor、browser 與 board smoke-test 的日期結果只放 ignored `tmp/verification/`。

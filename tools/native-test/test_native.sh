@@ -103,6 +103,14 @@ g++ -std=c++17 -Wall -Wextra -Werror -pthread \
 
 "$build_dir/wifi-manager-state-test"
 
+g++ -std=c++17 -Wall -Wextra -Werror -pthread \
+  -I"$project_dir/tests/native/stubs" \
+  -I"$project_dir/src" \
+  "$project_dir/tests/native/SemaphoreGuardTest.cpp" \
+  -o "$build_dir/semaphore-guard-test"
+
+"$build_dir/semaphore-guard-test"
+
 g++ -std=c++17 -Wall -Wextra -Werror \
   -I"$project_dir/tests/native/endpoint_stubs" \
   -I"$project_dir/tests/native/stubs" \
