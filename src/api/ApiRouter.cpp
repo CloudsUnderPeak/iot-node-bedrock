@@ -56,6 +56,9 @@ Api::Response ApiRouter::dispatch(const Api::Request &request) {
   char fileName[UserFilePolicy::kMaxFilenameBytes + 1]{};
   if (fileNameFromPath(request.path, fileName, sizeof(fileName))) {
     if (request.method == Api::Method::Get || request.method == Api::Method::Put) {
+      if (!authorized(request)) {
+        return unauthorized();
+      }
       return request.transport == Api::Transport::Serial
                  ? UserFileEndpoints::transportUnsupported()
                  : Api::problem(404, "not_found", "not found");

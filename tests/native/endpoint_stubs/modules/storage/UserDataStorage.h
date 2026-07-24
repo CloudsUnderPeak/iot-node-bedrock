@@ -24,10 +24,30 @@ struct UserDataFileResult {
   bool ok() const { return status == UserDataFileStatus::Ok; }
 };
 
+struct UserDataUploadBegin {
+  UserDataFileResult result;
+  uint32_t sessionId = 0;
+  size_t maxUploadBytes = 0;
+};
+
 struct UserDataUploadCommit {
   UserDataFileResult result;
   bool created = false;
   size_t sizeBytes = 0;
+};
+
+struct UserDataDownloadBegin {
+  UserDataFileResult result;
+  uint32_t sessionId = 0;
+  size_t fileSize = 0;
+  size_t rangeStart = 0;
+  size_t contentLength = 0;
+  bool partial = false;
+};
+
+struct UserDataReadResult {
+  UserDataFileResult result;
+  size_t bytesRead = 0;
 };
 
 struct UserDataFileEntry {
@@ -58,6 +78,8 @@ class UserDataStorage {
   size_t entryCount = 2;
   size_t lastOffset = 0;
   size_t lastLimit = 0;
+  unsigned uploadBeginCount = 0;
+  unsigned downloadBeginCount = 0;
 
   UserDataStorage() {
     strlcpy(entries[0].name, "a.txt", sizeof(entries[0].name));
@@ -106,4 +128,30 @@ class UserDataStorage {
   UserDataFileResult deleteFile(const char *) {
     return deleteResult;
   }
+
+  UserDataUploadBegin beginUpload(const char *, size_t) {
+    ++uploadBeginCount;
+    return {{UserDataFileStatus::Ok, "ok"}, 41, uploadCapacity().maxUploadBytes};
+  }
+
+  UserDataFileResult writeUpload(uint32_t, size_t, const uint8_t *, size_t) {
+    return {UserDataFileStatus::Ok, "ok"};
+  }
+
+  UserDataUploadCommit finishUpload(uint32_t) {
+    return {{UserDataFileStatus::Ok, "ok"}, true, 12};
+  }
+
+  void abortUpload(uint32_t) {}
+
+  UserDataDownloadBegin beginDownload(const char *, const char *) {
+    ++downloadBeginCount;
+    return {{UserDataFileStatus::Ok, "ok"}, 42, 12, 0, 12, false};
+  }
+
+  UserDataReadResult readDownload(uint32_t, uint8_t *, size_t) {
+    return {{UserDataFileStatus::Ok, "ok"}, 0};
+  }
+
+  void finishDownload(uint32_t) {}
 };

@@ -100,4 +100,30 @@ g++ -std=c++17 -Wall -Wextra -Werror \
 
 "$build_dir/endpoint-failure-path-test"
 
+g++ -std=c++17 -Wall -Wextra -Werror \
+  -I"$project_dir/tests/native/endpoint_stubs" \
+  -I"$project_dir/tests/native/stubs" \
+  -I"$arduinojson_include" \
+  -I"$project_dir/src" \
+  "$project_dir/tests/native/ApiRouterAuthTest.cpp" \
+  "$project_dir/src/api/ApiRouter.cpp" \
+  "$project_dir/src/api/alive/AliveEndpoints.cpp" \
+  "$project_dir/src/api/auth/AuthEndpoints.cpp" \
+  "$project_dir/src/api/device/DeviceEndpoints.cpp" \
+  "$project_dir/src/api/storage/StorageEndpoints.cpp" \
+  "$project_dir/src/api/storage/UserFileEndpoints.cpp" \
+  "$project_dir/src/api/system/SystemEndpoints.cpp" \
+  "$project_dir/src/api/wifi/WifiEndpoints.cpp" \
+  "$project_dir/src/api/wifi/WifiPayload.cpp" \
+  "$project_dir/src/api/shared/ApiTypes.cpp" \
+  "$project_dir/src/api/shared/ApiResponse.cpp" \
+  "$project_dir/src/api/shared/JsonReader.cpp" \
+  "$project_dir/src/modules/config/model/DeviceConfig.cpp" \
+  "$project_dir/src/modules/config/model/DeviceConfigValidation.cpp" \
+  "$project_dir/src/modules/config/model/StrictIpv4.cpp" \
+  "$project_dir/src/modules/storage/UserFilePolicy.cpp" \
+  -o "$build_dir/api-router-auth-test"
+
+"$build_dir/api-router-auth-test"
+
 python3 "$project_dir/tools/native-test/contract_checks.py" "$project_dir"

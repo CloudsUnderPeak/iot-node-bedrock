@@ -56,6 +56,7 @@ Arduino loop <──────────────────────
 - HTTP 與 serial 對相同 method/path/body 共用 `ApiRouter`，不得各自實作 business rule。
 - `ApiRouter.cpp` 是 URL 到 endpoint 的唯一可讀入口；不得再加入 Action enum → switch 的第二段轉送。
 - 受保護 URL 在 Router 的對應 branch 明確呼叫 `authorized()`，權限與 URL/handler 放在一起閱讀。
+- Dynamic user-file GET／PUT／DELETE 也必須先通過 Router authorization，再進入 HTTP streaming adapter、serial transport rejection 或 JSON delete handler。Unknown method/path 固定回 `404`；不改成全域 `401`，以保留 not-found contract。此直接分支結構已是 default-deny handler dispatch，不另建 route table 或 Action enum。
 - Resource API 可同步持久化設定，但 Wi-Fi、mDNS、captive DNS 與 restart side effect 只能送入 runtime scheduler。
 - 需要 runtime side effect 的 persisted update 必須先確認 scheduler ready，再 commit，最後排程；scheduler 在 ready 後不得拒絕 action，避免已持久化卻回傳完整失敗。
 - HTTP adapter 只解析 transport 資料並送 response；Console 不依賴 HTTP helper。
@@ -133,7 +134,7 @@ Critical section 內不得執行 NVS、JSON、Wi-Fi、Serial 或其他長操作�
 
 ## 測試、logging 與嵌入式限制
 
-- Native test 唯一入口為 `tools/native-test/test_native.sh`；目前測試 config／IPv4 validation、ConfigService 原子欄位群組更新與故障隔離、Wi-Fi payload、response codec、HTTP JSON transport parsing、user filename／MIME／Range／cursor／inspection path、console config staging，以及 exact／dynamic Router／HTTP route parity。Regex parity 只視為 route registration lint，不代表 handler、authorization、filesystem 或 async disconnect integration coverage。
+- Native test 唯一入口為 `tools/native-test/test_native.sh`；目前測試 config／IPv4 validation、ConfigService 原子欄位群組更新與故障隔離、Wi-Fi payload、response codec、HTTP JSON transport parsing、user filename／MIME／Range／cursor／inspection path、console config staging、ApiRouter exact/dynamic runtime authorization matrix，以及 Router／HTTP route parity。Regex parity 只視為 route registration lint，不代表 HTTP adapter、filesystem 或 async disconnect integration coverage。
 - Firmware runtime 變更至少對既有 verified `build/web/` 執行 `make build COMPONENT=esp`；需同時重建 frontend 時執行預設 `make build`，使整包 app image 包含同一版本的前端。
 - `data/` 是 frontend source，`tools/web-build/` 依 target 獨立產生與驗證正式 embedded input `build/web/` 或靜態 demo `build/demo/`；`tools/release-build/` 只消費 `build/web/` 並管理 generated header 與 `build/esp-image/`。
 - Flash 必須先驗證 `build/esp-image/manifest.json`，並只使用該資料夾內的 discrete images；不得在 flash 時改用 `.pio/` 暫存 image。Manifest 必須包含 `userdata` offset／size／reserve，驗證器必須拒絕任何覆寫該範圍的 release image。

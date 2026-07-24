@@ -103,6 +103,7 @@ not_found
 ## Auth
 
 除登入與帳密驗證外，所有 `POST` / `PUT` / `DELETE` 預設需要 Bearer token。`/api/storage/files` collection 與 item 的 `GET` 也需要 Bearer token；未來若新增免登入例外，必須明確記錄在本文件。
+Dynamic user-file item route 會先驗證 token，才開始 HTTP streaming storage session、判斷 serial raw transport 不支援，或執行 JSON delete；因此缺少或無效 token 固定先回 `401 unauthorized`。
 
 公開例外：
 
@@ -554,7 +555,7 @@ api POST /api/system/reset/data token=<token> {}
 - human CLI 輸出是給人看的文字。
 - `api ...` 輸出是給自動化或 AI 驗證用的 JSON envelope。
 - Serial console 不提供 `wifi set ...` 這類第二套設定語法。
-- `api GET /api/storage/files` 與 `api DELETE /api/storage/files/{name}` 可由 serial 使用；serial command 不接受 query string，所以多頁 inspection 應改用 `ls`。Raw file `GET`／`PUT` 只支援 HTTP，在 serial 固定回 `415 unsupported_transport`。
+- `api GET /api/storage/files` 與 `api DELETE /api/storage/files/{name}` 可由 serial 使用；serial command 不接受 query string，所以多頁 inspection 應改用 `ls`。Raw file `GET`／`PUT` 只支援 HTTP；token 有效時在 serial 回 `415 unsupported_transport`，缺少或無效 token 仍先回 `401 unauthorized`。
 - token 仍由 `AuthService` runtime 保存；重開機後失效。
 
 ### `PUT /api/wifi`

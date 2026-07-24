@@ -1,0 +1,179 @@
+#include <cstdlib>
+#include <iostream>
+
+#include "api/ApiRouter.h"
+
+namespace {
+int failures = 0;
+
+void expect(bool condition, const char *message) {
+  if (condition) return;
+  ++failures;
+  std::cerr << "FAIL: " << message << '\n';
+}
+
+struct RouterFixture {
+  ConfigService config;
+  WifiManager wifi;
+  WifiScanner scanner;
+  FlashStorage flash;
+  UserDataStorage userData;
+  StorageLifecycle lifecycle;
+  AuthService auth;
+  RuntimeActionScheduler runtime;
+  ApiRouter router;
+
+  RouterFixture() {
+    runtime.available = true;
+    expect(router.begin(&config, &wifi, &scanner, &flash, &userData,
+                        &lifecycle, &auth, &runtime).ok(),
+           "router should initialize with complete dependencies");
+  }
+};
+
+struct RouteExpectation {
+  Api::Method method;
+  const char *path;
+  bool protectedRoute;
+  int validStatus;
+};
+
+Api::Request requestFor(Api::Method method,
+                        const char *path,
+                        const char *token = "",
+                        Api::Transport transport = Api::Transport::Http) {
+  Api::Request request;
+  request.method = method;
+  request.path = path;
+  request.token = token;
+  request.transport = transport;
+  return request;
+}
+
+void testExactRouteAuthorizationMatrix() {
+  const RouteExpectation routes[] = {
+      {Api::Method::Get, "/api/alive", false, 200},
+      {Api::Method::Get, "/api/device", false, 200},
+      {Api::Method::Get, "/api/storage", false, 200},
+      {Api::Method::Get, "/api/storage/files", true, 200},
+      {Api::Method::Get, "/api/auth", false, 200},
+      {Api::Method::Post, "/api/auth/login", false, 400},
+      {Api::Method::Post, "/api/auth/verify", false, 400},
+      {Api::Method::Get, "/api/auth/session", true, 200},
+      {Api::Method::Post, "/api/auth/logout", true, 200},
+      {Api::Method::Put, "/api/auth/password", true, 400},
+      {Api::Method::Get, "/api/wifi", false, 200},
+      {Api::Method::Put, "/api/wifi", true, 400},
+      {Api::Method::Get, "/api/wifi/scan", true, 200},
+      {Api::Method::Post, "/api/wifi/connect", true, 400},
+      {Api::Method::Get, "/api/wifi/connect", true, 200},
+      {Api::Method::Post, "/api/wifi/reconnect", true, 200},
+      {Api::Method::Put, "/api/system", true, 400},
+      {Api::Method::Post, "/api/system/reset", true, 200},
+      {Api::Method::Post, "/api/system/reset/settings", true, 200},
+      {Api::Method::Post, "/api/system/reset/data", true, 200},
+  };
+
+  for (const RouteExpectation &route : routes) {
+    RouterFixture fixture;
+    Api::Response missing = fixture.router.dispatch(
+        requestFor(route.method, route.path));
+    Api::Response invalid = fixture.router.dispatch(
+        requestFor(route.method, route.path, "invalid-token"));
+    Api::Response valid = fixture.router.dispatch(
+        requestFor(route.method, route.path, "valid-token"));
+
+    if (route.protectedRoute) {
+      expect(missing.statusCode == 401,
+             "protected route must reject a missing token");
+      expect(invalid.statusCode == 401,
+             "protected route must reject an invalid token");
+    } else {
+      expect(missing.statusCode == route.validStatus,
+             "public route must work without a token");
+      expect(invalid.statusCode == route.validStatus,
+             "public route must ignore an invalid token");
+    }
+    expect(valid.statusCode == route.validStatus,
+           "route must return its handler status for a valid token");
+  }
+}
+
+void testDynamicFileAuthorizationAndTransport() {
+  RouterFixture fixture;
+
+  for (Api::Method method : {Api::Method::Get, Api::Method::Put, Api::Method::Delete}) {
+    Api::Response missing = fixture.router.dispatch(
+        requestFor(method, "/api/storage/files/a.txt", "", Api::Transport::Serial));
+    Api::Response invalid = fixture.router.dispatch(
+        requestFor(method, "/api/storage/files/a.txt", "invalid-token",
+                   Api::Transport::Serial));
+    expect(missing.statusCode == 401,
+           "dynamic file route must reject a missing token");
+    expect(invalid.statusCode == 401,
+           "dynamic file route must reject an invalid token");
+  }
+
+  expect(fixture.router.dispatch(
+             requestFor(Api::Method::Get, "/api/storage/files/a.txt",
+                        "valid-token", Api::Transport::Serial)).statusCode == 415,
+         "serial file download must reject the raw transport after authorization");
+  expect(fixture.router.dispatch(
+             requestFor(Api::Method::Put, "/api/storage/files/a.txt",
+                        "valid-token", Api::Transport::Serial)).statusCode == 415,
+         "serial file upload must reject the raw transport after authorization");
+  expect(fixture.router.dispatch(
+             requestFor(Api::Method::Delete, "/api/storage/files/a.txt",
+                        "valid-token", Api::Transport::Serial)).statusCode == 200,
+         "serial file delete must reach the shared JSON handler");
+  expect(fixture.router.dispatch(
+             requestFor(Api::Method::Get, "/api/storage/files/a.txt",
+                        "valid-token", Api::Transport::Http)).statusCode == 404,
+         "HTTP raw download dispatch must remain owned by the streaming adapter");
+
+  ApiRouter::FileUploadStart upload =
+      fixture.router.prepareFileUpload("", "/api/storage/files/a.txt", 12);
+  expect(!upload.ready && upload.response.statusCode == 401 &&
+             fixture.userData.uploadBeginCount == 0,
+         "upload preparation must authorize before opening storage");
+  upload = fixture.router.prepareFileUpload(
+      "valid-token", "/api/storage/files/a.txt", 12);
+  expect(upload.ready && upload.response.statusCode == 200 &&
+             upload.sessionId == 41 && fixture.userData.uploadBeginCount == 1,
+         "authorized upload preparation must open a storage session");
+
+  ApiRouter::FileDownloadStart download =
+      fixture.router.prepareFileDownload(
+          "invalid-token", "/api/storage/files/a.txt", "");
+  expect(!download.ready && download.response.statusCode == 401 &&
+             fixture.userData.downloadBeginCount == 0,
+         "download preparation must authorize before opening storage");
+  download = fixture.router.prepareFileDownload(
+      "valid-token", "/api/storage/files/a.txt", "");
+  expect(download.ready && download.response.statusCode == 200 &&
+             download.sessionId == 42 && fixture.userData.downloadBeginCount == 1,
+         "authorized download preparation must open a storage session");
+}
+
+void testUnknownRoutesRemainNotFound() {
+  RouterFixture fixture;
+  for (const char *token : {"", "invalid-token", "valid-token"}) {
+    const Api::Response response = fixture.router.dispatch(
+        requestFor(Api::Method::Get, "/api/not-a-route", token));
+    expect(response.statusCode == 404,
+           "unknown routes must remain not found regardless of credentials");
+  }
+}
+}  // namespace
+
+int main() {
+  testExactRouteAuthorizationMatrix();
+  testDynamicFileAuthorizationAndTransport();
+  testUnknownRoutesRemainNotFound();
+  if (failures != 0) {
+    std::cerr << failures << " API router authorization test(s) failed\n";
+    return EXIT_FAILURE;
+  }
+  std::cout << "API router authorization matrix tests passed\n";
+  return EXIT_SUCCESS;
+}

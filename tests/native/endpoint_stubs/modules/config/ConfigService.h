@@ -3,6 +3,21 @@
 #include "core/Result.h"
 #include "modules/config/model/DeviceConfig.h"
 
+enum class ConfigStartupState : uint8_t {
+  Uninitialized,
+  Persisted,
+  FactoryDefaultsCreated,
+  RecoveryDefaults,
+};
+
+inline const char *configStartupStateToString(ConfigStartupState state) {
+  return state == ConfigStartupState::Persisted ? "persisted" : "uninitialized";
+}
+
+inline const char *configRecoveryReasonToString(ResultCode reason) {
+  return reason == ResultCode::Ok ? "none" : "storage_error";
+}
+
 class ConfigService {
  public:
   DeviceConfig value = defaultDeviceConfig();
@@ -10,6 +25,8 @@ class ConfigService {
   unsigned commitCount = 0;
 
   DeviceConfig snapshot() const { return value; }
+  ConfigStartupState startupState() const { return ConfigStartupState::Persisted; }
+  ResultCode recoveryReason() const { return ResultCode::Ok; }
   Result commit(const DeviceConfig &updated) {
     ++commitCount;
     if (commitResult.ok()) value = updated;

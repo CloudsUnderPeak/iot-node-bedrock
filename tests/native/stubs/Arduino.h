@@ -70,3 +70,15 @@ inline size_t strlcpy(char *target, const char *source, size_t targetSize) {
   }
   return sourceLength;
 }
+
+class NativeEsp {
+ public:
+  const char *getChipModel() const { return "native-test"; }
+  uint32_t getChipRevision() const { return 1; }
+  uint32_t getChipCores() const { return 1; }
+  uint32_t getFlashChipSize() const { return 4 * 1024 * 1024; }
+  uint32_t getHeapSize() const { return 320 * 1024; }
+  uint32_t getFreeHeap() const { return 256 * 1024; }
+};
+
+inline NativeEsp ESP;

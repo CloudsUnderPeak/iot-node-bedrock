@@ -49,16 +49,6 @@ dynamic_file_routes = {
 if dynamic_file_routes != {"GET", "PUT", "DELETE"}:
     print("HTTP server is missing dynamic user-file methods", file=sys.stderr)
     raise SystemExit(1)
-for required in (
-    "fileNameFromPath(request.path",
-    "request.method == Api::Method::Get || request.method == Api::Method::Put",
-    "request.method == Api::Method::Delete",
-    "prepareFileUpload",
-    "prepareFileDownload",
-):
-    if required not in router:
-        print(f"API router is missing dynamic user-file handling: {required}", file=sys.stderr)
-        raise SystemExit(1)
 if 'AsyncURIMatcher::exact("/api/storage")' not in server:
     print("Parent storage GET route must be exact so it cannot shadow file downloads", file=sys.stderr)
     raise SystemExit(1)
