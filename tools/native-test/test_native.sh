@@ -65,6 +65,18 @@ g++ -std=c++17 -Wall -Wextra -Werror -pthread \
 
 "$build_dir/config-service-test"
 
+g++ -std=c++17 -Wall -Wextra -Werror \
+  -I"$project_dir/tests/native/stubs" \
+  -I"$project_dir/src" \
+  "$project_dir/tests/native/PreferencesConfigStoreTest.cpp" \
+  "$project_dir/src/modules/config/storage/PreferencesConfigStore.cpp" \
+  "$project_dir/src/modules/config/model/DeviceConfig.cpp" \
+  "$project_dir/src/modules/config/model/DeviceConfigValidation.cpp" \
+  "$project_dir/src/modules/config/model/StrictIpv4.cpp" \
+  -o "$build_dir/preferences-config-store-test"
+
+"$build_dir/preferences-config-store-test"
+
 g++ -std=c++17 -Wall -Wextra -Werror -pthread \
   -I"$project_dir/tests/native/stubs" \
   -I"$project_dir/src" \

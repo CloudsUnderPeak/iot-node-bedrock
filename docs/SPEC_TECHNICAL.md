@@ -78,7 +78,7 @@ Arduino loop <──────────────────────
 - `/api/storage` 回傳 `flash`、`app`、`user`；endpoint 擁有對外 JSON shape。Flash snapshot 列出 bootloader／partition table 固定區域及實際 partition offset／size，app snapshot 使用 running partition 與 `ESP.getSketchSize()`，user capacity 來自同一次 filesystem snapshot。
 - `app0` 固定為 `0x10000`–`0x200000`，大小 1984 KiB。`build/web/` 的 gzip-only 前端由 release tool 產生 C++ byte table並編譯進 firmware；release 不建立獨立 frontend filesystem image。`app.capacity.firmware_image_bytes` 已包含 `frontend_payload_bytes`，`available_bytes` 是 app partition 尚可供整包 firmware build 使用的位元組數。
 - `userdata` physical partition 固定為 `0x200000`–`0x3e8000`，大小 1952 KiB，使用 LittleFS-compatible `spiffs` subtype。對外 quota 從 raw total/free 各扣除 64 KiB reserve，再向下對齊 4 KiB allocation unit；`available_bytes` 與 `max_upload_bytes` 使用同一值，表示當下可接受的單一新檔 payload 上限。
-- `user_nvs` 固定為 `0x3e8000`–`0x3f0000`，大小 32 KiB。`PreferencesConfigStore` 的 `devcfg_a`、`devcfg_b`、`devcfg_meta`／legacy namespace 都明確指定此 partition；前端 20 KiB 預設 `nvs` 除 ESP32 系統與 PHY 資料外，另以 `storage_meta` namespace 保存本專案的三個 storage lifecycle key，reset API 不得 erase 該 partition。
+- `user_nvs` 固定為 `0x3e8000`–`0x3f0000`，大小 32 KiB。`ArduinoPreferencesBackend` 將 `PreferencesConfigStore` 的 `devcfg_a`、`devcfg_b`、`devcfg_meta` namespace 都明確指定此 partition；前端 20 KiB 預設 `nvs` 除 ESP32 系統與 PHY 資料外，另以 `storage_meta` namespace 保存本專案的三個 storage lifecycle key，reset API 不得 erase 該 partition。
 - `UserDataStorage` 是所有 user volume handle 的唯一 owner。Binary semaphore 形成 HTTP upload／download／list／delete 與 console `ls`／`stat` 共用的 non-blocking single-operation gate；busy 立即返回，不跨 callback 持有 mutex，也不允許第二個 writer 或 reader 同時打開 filesystem handle。
 - 公開檔案固定在 `/files/<name>`，internal upload path 固定為 `/files/.upload.tmp`，boot mount 時清除 stale temp，list／inspection 永遠隱藏它。Upload 在取得 gate 後用新鮮 raw capacity 計算 preflight limit，最多 4 KiB 一次寫入；完整 byte count 後 flush／close、重新 open 驗證 size，再直接 rename temp over target。Target 不先刪除；rename 失敗保留原 target 並移除 temp。
 - Download session 在 begin 時解析單一 byte range、open／seek 並保存 remaining bytes；response filler 每次最多讀 4 KiB，完成或 disconnect 都關閉 session。Empty file 在建立 response 前先釋放 gate。List 使用 opaque `v1:<offset>` cursor；collection 改變時 cursor 不保證 snapshot consistency。
@@ -90,7 +90,7 @@ Arduino loop <──────────────────────
 ## Config persistence
 
 - `ConfigService` 是唯一 active config owner；其他模組只保存 service pointer 並取得 value snapshot。
-- Production 由 `main.cpp` 將 `PreferencesConfigStore` 注入 `ConfigService`；`ConfigStore` interface 是持久化故障注入與 host test 的窄邊界，不承載 business rule。
+- Production 由 `main.cpp` 將 `ArduinoPreferencesBackend` 注入 `PreferencesConfigStore`，再將 store 注入 `ConfigService`；兩個 interface 都是持久化故障注入與 host test 的窄邊界，不承載 business rule。雙 slot、schema/read-back 與 active marker commit 演算法仍由 `PreferencesConfigStore` 唯一實作。
 - 一般 endpoint 只能使用 `updateWifi()`、`updateHostname()` 或 `updateAdminPassword()`：每個方法在同一個 service mutex 內從最新 active config 合併指定欄位群組、驗證、持久化並發布。完整 `commit()` 只供 boot/self-test 等明確的完整替換流程。
 - NVS 不保存整個 C++ struct/blob，也沒有 `kConfigBlobKey`。
 - Current schema 使用 `devcfg_a`、`devcfg_b` 兩個 per-key slot，以及 `devcfg_meta/active` marker。
@@ -134,7 +134,7 @@ Critical section 內不得執行 NVS、JSON、Wi-Fi、Serial 或其他長操作�
 
 ## 測試、logging 與嵌入式限制
 
-- Native test 唯一入口為 `tools/native-test/test_native.sh`；目前測試 config／IPv4 validation、ConfigService 原子欄位群組更新與故障隔離、AuthService session lifecycle／concurrency、Wi-Fi payload、response codec、HTTP JSON transport parsing、user filename／MIME／Range／cursor／inspection path、console config staging、ApiRouter exact/dynamic runtime authorization matrix，以及 Router／HTTP route parity。Regex parity 只視為 route registration lint，不代表 HTTP adapter、filesystem 或 async disconnect integration coverage。
+- Native test 唯一入口為 `tools/native-test/test_native.sh`；目前測試 config／IPv4 validation、ConfigService 原子欄位群組更新與故障隔離、PreferencesConfigStore slot／marker fault injection、AuthService session lifecycle／concurrency、Wi-Fi payload、response codec、HTTP JSON transport parsing、user filename／MIME／Range／cursor／inspection path、console config staging、ApiRouter exact/dynamic runtime authorization matrix，以及 Router／HTTP route parity。Regex parity 只視為 route registration lint，不代表 HTTP adapter、filesystem 或 async disconnect integration coverage。
 - Firmware runtime 變更至少對既有 verified `build/web/` 執行 `make build COMPONENT=esp`；需同時重建 frontend 時執行預設 `make build`，使整包 app image 包含同一版本的前端。
 - `data/` 是 frontend source，`tools/web-build/` 依 target 獨立產生與驗證正式 embedded input `build/web/` 或靜態 demo `build/demo/`；`tools/release-build/` 只消費 `build/web/` 並管理 generated header 與 `build/esp-image/`。
 - Flash 必須先驗證 `build/esp-image/manifest.json`，並只使用該資料夾內的 discrete images；不得在 flash 時改用 `.pio/` 暫存 image。Manifest 必須包含 `userdata` offset／size／reserve，驗證器必須拒絕任何覆寫該範圍的 release image。

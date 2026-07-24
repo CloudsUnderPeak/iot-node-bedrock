@@ -12,6 +12,7 @@ from `contract_checks.py`.
 - User-file filename, MIME, strict size, byte Range, cursor, and console path policies
 - Typed console config staging, overlay, group/key revert, and secret replacement behavior
 - Atomic ConfigService field-group updates, concurrent mutation serialization, Wi-Fi rollback merging, and storage failure isolation
+- PreferencesConfigStore empty/active/fallback slots, every write/marker failure, readback mismatch, unsupported schema, and corruption
 - Actual AuthService login, token rotation, logout, password/reboot lifecycle, and concurrent operations
 - User-file list query, response ownership, upload/delete shape, and storage error mapping
 - Actual Auth/System/Wi-Fi endpoint failure paths with fake config, auth, Wi-Fi, and runtime dependencies

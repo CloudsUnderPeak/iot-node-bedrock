@@ -1,6 +1,7 @@
 #include "FirmwareSelfTest.h"
 
 #if ENABLE_CONFIG_STORE_SELF_TEST || ENABLE_WIFI_MODE_SELF_TEST
+#include "../modules/config/storage/ArduinoPreferencesBackend.h"
 #include "../modules/config/storage/PreferencesConfigStore.h"
 #endif
 
@@ -27,7 +28,8 @@ void printResult(const char *scope, const char *label, const Result &result) {
 #if ENABLE_CONFIG_STORE_SELF_TEST
 bool runConfigStore(DeviceConfig &activeConfig) {
   // Config persistence: load current settings or create defaults.
-  PreferencesConfigStore store;
+  ArduinoPreferencesBackend backend;
+  PreferencesConfigStore store(backend);
   DeviceConfig config{};
 
   Result loadResult = store.load(config);
@@ -81,7 +83,8 @@ bool provisionLocalStaCredentials(DeviceConfig &config) {
   strlcpy(config.staSsid, LOCAL_WIFI_STA_SSID, sizeof(config.staSsid));
   strlcpy(config.staPassword, LOCAL_WIFI_STA_PASSWORD, sizeof(config.staPassword));
 
-  PreferencesConfigStore store;
+  ArduinoPreferencesBackend backend;
+  PreferencesConfigStore store(backend);
   Result saveResult = store.save(config);
   printResult("wifi-modes", "provision local STA credentials", saveResult);
   return saveResult.ok();
@@ -131,7 +134,8 @@ bool runWifiModes(DeviceConfig &activeConfig, WifiManager &wifiManager, WifiStat
     return false;
   }
 
-  PreferencesConfigStore store;
+  ArduinoPreferencesBackend backend;
+  PreferencesConfigStore store(backend);
   DeviceConfig persisted{};
   Result loadResult = store.load(persisted);
   printResult("wifi-modes", "reload provisioned config", loadResult);

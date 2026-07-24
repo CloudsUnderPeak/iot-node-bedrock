@@ -1,13 +1,17 @@
 #pragma once
 
-#include <Preferences.h>
-
 #include "ConfigStore.h"
+#include "PreferencesBackend.h"
 
-// Thin adapter around Arduino Preferences. Keeping NVS access behind this class
-// makes the config module replaceable if we later move to ESP-IDF NVS APIs.
+// Owns the dual-slot config schema and commit algorithm over an injected typed
+// Preferences backend.
 class PreferencesConfigStore : public ConfigStore {
  public:
+  explicit PreferencesConfigStore(PreferencesBackend &backend);
+
   Result load(DeviceConfig &config) override;
   Result save(const DeviceConfig &config) override;
+
+ private:
+  PreferencesBackend &backend_;
 };

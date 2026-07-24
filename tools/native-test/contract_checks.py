@@ -363,9 +363,9 @@ for required in (
         print(f"User storage policy drifted from the API/release contract: {required}", file=sys.stderr)
         raise SystemExit(1)
 
-preferences_store = (project / "src/modules/config/storage/PreferencesConfigStore.cpp").read_text()
-if 'constexpr const char *kPartitionLabel = "user_nvs";' not in preferences_store or \
-        preferences_store.count("kPartitionLabel))") < 4:
+preferences_backend = (project / "src/modules/config/storage/ArduinoPreferencesBackend.cpp").read_text()
+if 'constexpr const char *kPartitionLabel = "user_nvs";' not in preferences_backend or \
+        preferences_backend.count("kPartitionLabel") < 3:
     print("User settings are not isolated in the user_nvs partition", file=sys.stderr)
     raise SystemExit(1)
 for required in (
@@ -373,7 +373,7 @@ for required in (
     "ESP_ERR_NVS_NOT_FOUND",
     "NamespaceState::Missing",
 ):
-    if required not in preferences_store:
+    if required not in preferences_backend:
         print(f"Blank user_nvs is not distinguished from a storage failure: {required}", file=sys.stderr)
         raise SystemExit(1)
 

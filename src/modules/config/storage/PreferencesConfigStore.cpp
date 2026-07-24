@@ -1,13 +1,10 @@
 #include "PreferencesConfigStore.h"
 
 #include <cstring>
-#include <nvs.h>
-#include <nvs_flash.h>
 
 #include "ConfigSchema.h"
 
 namespace {
-constexpr const char *kPartitionLabel = "user_nvs";
 constexpr const char *kSlotNamespaces[] = {"devcfg_a", "devcfg_b"};
 constexpr const char *kMetaNamespace = "devcfg_meta";
 constexpr const char *kActiveSlotKey = "active";
@@ -33,103 +30,79 @@ constexpr const char *kFallbackToApKey = "fb_ap";
 constexpr const char *kAdminUserKey = "admin_user";
 constexpr const char *kAdminPassKey = "admin_pass";
 
-enum class NamespaceState {
-  Exists,
-  Missing,
-  StorageError,
-};
-
-NamespaceState inspectNamespace(const char *name) {
-  if (nvs_flash_init_partition(kPartitionLabel) != ESP_OK) {
-    return NamespaceState::StorageError;
-  }
-
-  nvs_handle_t handle = 0;
-  const esp_err_t openResult =
-      nvs_open_from_partition(kPartitionLabel, name, NVS_READONLY, &handle);
-  if (openResult == ESP_ERR_NVS_NOT_FOUND) {
-    return NamespaceState::Missing;
-  }
-  if (openResult != ESP_OK) {
-    return NamespaceState::StorageError;
-  }
-  nvs_close(handle);
-  return NamespaceState::Exists;
+bool readRequiredString(PreferencesBackend &backend,
+                        const char *key,
+                        char *target,
+                        size_t targetSize) {
+  return backend.getString(key, target, targetSize);
 }
 
-bool readRequiredString(Preferences &prefs, const char *key, char *target, size_t targetSize) {
-  if (!prefs.isKey(key)) {
-    return false;
-  }
-  const String value = prefs.getString(key, "");
-  if (value.length() >= targetSize) {
-    return false;
-  }
-  strlcpy(target, value.c_str(), targetSize);
-  return true;
+bool hasAllScalarKeys(const PreferencesBackend &backend) {
+  return backend.hasKey(kWifiModeKey) &&
+         backend.hasKey(kStaSecurityKey) &&
+         backend.hasKey(kStaIpModeKey) &&
+         backend.hasKey(kApPassEnabledKey) &&
+         backend.hasKey(kApIpModeKey) &&
+         backend.hasKey(kFallbackToApKey);
 }
 
-bool hasAllScalarKeys(Preferences &prefs) {
-  return prefs.isKey(kWifiModeKey) &&
-         prefs.isKey(kStaSecurityKey) &&
-         prefs.isKey(kStaIpModeKey) &&
-         prefs.isKey(kApPassEnabledKey) &&
-         prefs.isKey(kApIpModeKey) &&
-         prefs.isKey(kFallbackToApKey);
-}
-
-Result loadSlot(uint8_t slot, DeviceConfig &config) {
-  const NamespaceState namespaceState = inspectNamespace(kSlotNamespaces[slot]);
-  if (namespaceState == NamespaceState::Missing) {
+Result loadSlot(PreferencesBackend &backend,
+                uint8_t slot,
+                DeviceConfig &config) {
+  const PreferencesNamespaceState namespaceState =
+      backend.inspectNamespace(kSlotNamespaces[slot]);
+  if (namespaceState == PreferencesNamespaceState::Missing) {
     return notFound("config slot is empty");
   }
-  if (namespaceState == NamespaceState::StorageError) {
+  if (namespaceState == PreferencesNamespaceState::StorageError) {
     return storageError("failed to inspect config slot");
   }
 
-  Preferences prefs;
-  if (!prefs.begin(kSlotNamespaces[slot], true, kPartitionLabel)) {
+  if (!backend.open(kSlotNamespaces[slot], true)) {
     return storageError("failed to open config slot for read");
   }
-  if (!prefs.isKey(kSchemaKey)) {
-    prefs.end();
+  if (!backend.hasKey(kSchemaKey)) {
+    backend.close();
     return notFound("config slot is empty");
   }
 
-  const uint16_t storedSchema = prefs.getUShort(kSchemaKey, 0);
+  const uint16_t storedSchema = backend.getUShort(kSchemaKey, 0);
   if (storedSchema != kDeviceConfigSchemaVersion) {
-    prefs.end();
+    backend.close();
     return unsupported("unsupported config schema; preserved without overwrite");
   }
-  if (!hasAllScalarKeys(prefs)) {
-    prefs.end();
+  if (!hasAllScalarKeys(backend)) {
+    backend.close();
     return storageError("config slot is incomplete");
   }
 
   DeviceConfig loaded = defaultDeviceConfig();
   loaded.schemaVersion = storedSchema;
-  loaded.wifiMode = static_cast<WifiMode>(prefs.getUChar(kWifiModeKey));
-  loaded.staSecurity = static_cast<StaSecurity>(prefs.getUChar(kStaSecurityKey));
-  loaded.staIpMode = static_cast<StaIpMode>(prefs.getUChar(kStaIpModeKey));
-  loaded.apPasswordEnabled = prefs.getBool(kApPassEnabledKey);
-  loaded.apIpMode = static_cast<ApIpMode>(prefs.getUChar(kApIpModeKey));
-  loaded.fallbackToAp = prefs.getBool(kFallbackToApKey);
+  loaded.wifiMode = static_cast<WifiMode>(backend.getUChar(kWifiModeKey, 0));
+  loaded.staSecurity =
+      static_cast<StaSecurity>(backend.getUChar(kStaSecurityKey, 0));
+  loaded.staIpMode =
+      static_cast<StaIpMode>(backend.getUChar(kStaIpModeKey, 0));
+  loaded.apPasswordEnabled = backend.getBool(kApPassEnabledKey, false);
+  loaded.apIpMode =
+      static_cast<ApIpMode>(backend.getUChar(kApIpModeKey, 0));
+  loaded.fallbackToAp = backend.getBool(kFallbackToApKey, false);
 
   const bool stringsLoaded =
-      readRequiredString(prefs, kHostnameKey, loaded.hostname, sizeof(loaded.hostname)) &&
-      readRequiredString(prefs, kStaSsidKey, loaded.staSsid, sizeof(loaded.staSsid)) &&
-      readRequiredString(prefs, kStaPassKey, loaded.staPassword, sizeof(loaded.staPassword)) &&
-      readRequiredString(prefs, kStaIpAddressKey, loaded.staIpAddress, sizeof(loaded.staIpAddress)) &&
-      readRequiredString(prefs, kStaIpGatewayKey, loaded.staIpGateway, sizeof(loaded.staIpGateway)) &&
-      readRequiredString(prefs, kStaIpNetmaskKey, loaded.staIpNetmask, sizeof(loaded.staIpNetmask)) &&
-      readRequiredString(prefs, kStaDns1Key, loaded.staDns1, sizeof(loaded.staDns1)) &&
-      readRequiredString(prefs, kStaDns2Key, loaded.staDns2, sizeof(loaded.staDns2)) &&
-      readRequiredString(prefs, kApSsidKey, loaded.apSsid, sizeof(loaded.apSsid)) &&
-      readRequiredString(prefs, kApIpAddressKey, loaded.apIpAddress, sizeof(loaded.apIpAddress)) &&
-      readRequiredString(prefs, kApIpNetmaskKey, loaded.apIpNetmask, sizeof(loaded.apIpNetmask)) &&
-      readRequiredString(prefs, kAdminUserKey, loaded.adminUsername, sizeof(loaded.adminUsername)) &&
-      readRequiredString(prefs, kAdminPassKey, loaded.adminPassword, sizeof(loaded.adminPassword));
-  prefs.end();
+      readRequiredString(backend, kHostnameKey, loaded.hostname, sizeof(loaded.hostname)) &&
+      readRequiredString(backend, kStaSsidKey, loaded.staSsid, sizeof(loaded.staSsid)) &&
+      readRequiredString(backend, kStaPassKey, loaded.staPassword, sizeof(loaded.staPassword)) &&
+      readRequiredString(backend, kStaIpAddressKey, loaded.staIpAddress, sizeof(loaded.staIpAddress)) &&
+      readRequiredString(backend, kStaIpGatewayKey, loaded.staIpGateway, sizeof(loaded.staIpGateway)) &&
+      readRequiredString(backend, kStaIpNetmaskKey, loaded.staIpNetmask, sizeof(loaded.staIpNetmask)) &&
+      readRequiredString(backend, kStaDns1Key, loaded.staDns1, sizeof(loaded.staDns1)) &&
+      readRequiredString(backend, kStaDns2Key, loaded.staDns2, sizeof(loaded.staDns2)) &&
+      readRequiredString(backend, kApSsidKey, loaded.apSsid, sizeof(loaded.apSsid)) &&
+      readRequiredString(backend, kApIpAddressKey, loaded.apIpAddress, sizeof(loaded.apIpAddress)) &&
+      readRequiredString(backend, kApIpNetmaskKey, loaded.apIpNetmask, sizeof(loaded.apIpNetmask)) &&
+      readRequiredString(backend, kAdminUserKey, loaded.adminUsername, sizeof(loaded.adminUsername)) &&
+      readRequiredString(backend, kAdminPassKey, loaded.adminPassword, sizeof(loaded.adminPassword));
+  backend.close();
 
   if (!stringsLoaded) {
     return storageError("config slot has invalid strings");
@@ -142,40 +115,36 @@ Result loadSlot(uint8_t slot, DeviceConfig &config) {
   return okResult();
 }
 
-bool putString(Preferences &prefs, const char *key, const char *value) {
-  prefs.putString(key, value);
-  return prefs.isKey(key) && prefs.getString(key, "") == value;
-}
-
-bool writeSlot(uint8_t slot, const DeviceConfig &config) {
-  Preferences prefs;
-  if (!prefs.begin(kSlotNamespaces[slot], false, kPartitionLabel)) {
+bool writeSlot(PreferencesBackend &backend,
+               uint8_t slot,
+               const DeviceConfig &config) {
+  if (!backend.open(kSlotNamespaces[slot], false)) {
     return false;
   }
 
-  bool saved = prefs.clear();
-  saved = saved && prefs.putUChar(kWifiModeKey, static_cast<uint8_t>(config.wifiMode)) > 0;
-  saved = saved && putString(prefs, kHostnameKey, config.hostname);
-  saved = saved && putString(prefs, kStaSsidKey, config.staSsid);
-  saved = saved && putString(prefs, kStaPassKey, config.staPassword);
-  saved = saved && prefs.putUChar(kStaSecurityKey, static_cast<uint8_t>(config.staSecurity)) > 0;
-  saved = saved && prefs.putUChar(kStaIpModeKey, static_cast<uint8_t>(config.staIpMode)) > 0;
-  saved = saved && putString(prefs, kStaIpAddressKey, config.staIpAddress);
-  saved = saved && putString(prefs, kStaIpGatewayKey, config.staIpGateway);
-  saved = saved && putString(prefs, kStaIpNetmaskKey, config.staIpNetmask);
-  saved = saved && putString(prefs, kStaDns1Key, config.staDns1);
-  saved = saved && putString(prefs, kStaDns2Key, config.staDns2);
-  saved = saved && putString(prefs, kApSsidKey, config.apSsid);
-  saved = saved && prefs.putBool(kApPassEnabledKey, config.apPasswordEnabled) > 0;
-  saved = saved && prefs.putUChar(kApIpModeKey, static_cast<uint8_t>(config.apIpMode)) > 0;
-  saved = saved && putString(prefs, kApIpAddressKey, config.apIpAddress);
-  saved = saved && putString(prefs, kApIpNetmaskKey, config.apIpNetmask);
-  saved = saved && prefs.putBool(kFallbackToApKey, config.fallbackToAp) > 0;
-  saved = saved && putString(prefs, kAdminUserKey, config.adminUsername);
-  saved = saved && putString(prefs, kAdminPassKey, config.adminPassword);
+  bool saved = backend.clear();
+  saved = saved && backend.putUChar(kWifiModeKey, static_cast<uint8_t>(config.wifiMode));
+  saved = saved && backend.putString(kHostnameKey, config.hostname);
+  saved = saved && backend.putString(kStaSsidKey, config.staSsid);
+  saved = saved && backend.putString(kStaPassKey, config.staPassword);
+  saved = saved && backend.putUChar(kStaSecurityKey, static_cast<uint8_t>(config.staSecurity));
+  saved = saved && backend.putUChar(kStaIpModeKey, static_cast<uint8_t>(config.staIpMode));
+  saved = saved && backend.putString(kStaIpAddressKey, config.staIpAddress);
+  saved = saved && backend.putString(kStaIpGatewayKey, config.staIpGateway);
+  saved = saved && backend.putString(kStaIpNetmaskKey, config.staIpNetmask);
+  saved = saved && backend.putString(kStaDns1Key, config.staDns1);
+  saved = saved && backend.putString(kStaDns2Key, config.staDns2);
+  saved = saved && backend.putString(kApSsidKey, config.apSsid);
+  saved = saved && backend.putBool(kApPassEnabledKey, config.apPasswordEnabled);
+  saved = saved && backend.putUChar(kApIpModeKey, static_cast<uint8_t>(config.apIpMode));
+  saved = saved && backend.putString(kApIpAddressKey, config.apIpAddress);
+  saved = saved && backend.putString(kApIpNetmaskKey, config.apIpNetmask);
+  saved = saved && backend.putBool(kFallbackToApKey, config.fallbackToAp);
+  saved = saved && backend.putString(kAdminUserKey, config.adminUsername);
+  saved = saved && backend.putString(kAdminPassKey, config.adminPassword);
   // Schema is the commit marker inside a slot and is always written last.
-  saved = saved && prefs.putUShort(kSchemaKey, kDeviceConfigSchemaVersion) > 0;
-  prefs.end();
+  saved = saved && backend.putUShort(kSchemaKey, kDeviceConfigSchemaVersion);
+  backend.close();
   return saved;
 }
 
@@ -202,42 +171,44 @@ bool configsEqual(const DeviceConfig &left, const DeviceConfig &right) {
          strcmp(left.adminPassword, right.adminPassword) == 0;
 }
 
-bool readActiveSlot(uint8_t &slot) {
-  if (inspectNamespace(kMetaNamespace) != NamespaceState::Exists) {
+bool readActiveSlot(PreferencesBackend &backend, uint8_t &slot) {
+  if (backend.inspectNamespace(kMetaNamespace) !=
+      PreferencesNamespaceState::Exists) {
     return false;
   }
 
-  Preferences prefs;
-  if (!prefs.begin(kMetaNamespace, true, kPartitionLabel)) {
+  if (!backend.open(kMetaNamespace, true)) {
     return false;
   }
-  const bool found = prefs.isKey(kActiveSlotKey);
+  const bool found = backend.hasKey(kActiveSlotKey);
   if (found) {
-    slot = prefs.getUChar(kActiveSlotKey, 0xff);
+    slot = backend.getUChar(kActiveSlotKey, 0xff);
   }
-  prefs.end();
+  backend.close();
   return found && slot < 2;
 }
 
-bool writeActiveSlot(uint8_t slot) {
-  Preferences prefs;
-  if (!prefs.begin(kMetaNamespace, false, kPartitionLabel)) {
+bool writeActiveSlot(PreferencesBackend &backend, uint8_t slot) {
+  if (!backend.open(kMetaNamespace, false)) {
     return false;
   }
-  const bool saved = prefs.putUChar(kActiveSlotKey, slot) > 0;
-  prefs.end();
+  const bool saved = backend.putUChar(kActiveSlotKey, slot);
+  backend.close();
   return saved;
 }
 
 }  // namespace
 
+PreferencesConfigStore::PreferencesConfigStore(PreferencesBackend &backend)
+    : backend_(backend) {}
+
 Result PreferencesConfigStore::load(DeviceConfig &config) {
   uint8_t activeSlot = 0;
-  const bool hasActiveSlot = readActiveSlot(activeSlot);
+  const bool hasActiveSlot = readActiveSlot(backend_, activeSlot);
   bool sawUnsupported = false;
   bool sawCorruption = false;
   if (hasActiveSlot) {
-    const Result activeResult = loadSlot(activeSlot, config);
+    const Result activeResult = loadSlot(backend_, activeSlot, config);
     if (activeResult.ok()) {
       return activeResult;
     }
@@ -250,9 +221,9 @@ Result PreferencesConfigStore::load(DeviceConfig &config) {
     if (hasActiveSlot && slot == activeSlot) {
       continue;
     }
-    const Result result = loadSlot(slot, config);
+    const Result result = loadSlot(backend_, slot, config);
     if (result.ok()) {
-      writeActiveSlot(slot);
+      writeActiveSlot(backend_, slot);
       return result;
     }
     sawUnsupported = sawUnsupported || result.code == ResultCode::Unsupported;
@@ -275,18 +246,18 @@ Result PreferencesConfigStore::save(const DeviceConfig &config) {
   }
 
   uint8_t activeSlot = 0;
-  const bool hasActiveSlot = readActiveSlot(activeSlot);
+  const bool hasActiveSlot = readActiveSlot(backend_, activeSlot);
   const uint8_t targetSlot = hasActiveSlot ? static_cast<uint8_t>(1U - activeSlot) : 0;
-  if (!writeSlot(targetSlot, config)) {
+  if (!writeSlot(backend_, targetSlot, config)) {
     return storageError("failed to save config values");
   }
 
   DeviceConfig verified{};
-  const Result verifyResult = loadSlot(targetSlot, verified);
+  const Result verifyResult = loadSlot(backend_, targetSlot, verified);
   if (!verifyResult.ok() || !configsEqual(config, verified)) {
     return storageError("failed to verify saved config values");
   }
-  if (!writeActiveSlot(targetSlot)) {
+  if (!writeActiveSlot(backend_, targetSlot)) {
     return storageError("failed to commit config slot");
   }
   return okResult();

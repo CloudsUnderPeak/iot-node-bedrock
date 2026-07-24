@@ -5,6 +5,7 @@
 #include "modules/auth/AuthService.h"
 #include "modules/captive/CaptivePortalDnsService.h"
 #include "modules/config/ConfigService.h"
+#include "modules/config/storage/ArduinoPreferencesBackend.h"
 #include "modules/config/storage/PreferencesConfigStore.h"
 #include "modules/console/ConsoleShell.h"
 #include "modules/http/ApiServer.h"
@@ -23,7 +24,8 @@
 #endif
 
 namespace {
-PreferencesConfigStore configStore;
+ArduinoPreferencesBackend configBackend;
+PreferencesConfigStore configStore(configBackend);
 ConfigService configService(configStore);
 WifiRadio wifiRadio;
 WifiManager wifiManager;
