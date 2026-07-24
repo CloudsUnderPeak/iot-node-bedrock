@@ -134,7 +134,7 @@ Critical section 內不得執行 NVS、JSON、Wi-Fi、Serial 或其他長操作�
 
 ## 測試、logging 與嵌入式限制
 
-- Native test 唯一入口為 `tools/native-test/test_native.sh`；目前測試 config／IPv4 validation、ConfigService 原子欄位群組更新與故障隔離、Wi-Fi payload、response codec、HTTP JSON transport parsing、user filename／MIME／Range／cursor／inspection path、console config staging、ApiRouter exact/dynamic runtime authorization matrix，以及 Router／HTTP route parity。Regex parity 只視為 route registration lint，不代表 HTTP adapter、filesystem 或 async disconnect integration coverage。
+- Native test 唯一入口為 `tools/native-test/test_native.sh`；目前測試 config／IPv4 validation、ConfigService 原子欄位群組更新與故障隔離、AuthService session lifecycle／concurrency、Wi-Fi payload、response codec、HTTP JSON transport parsing、user filename／MIME／Range／cursor／inspection path、console config staging、ApiRouter exact/dynamic runtime authorization matrix，以及 Router／HTTP route parity。Regex parity 只視為 route registration lint，不代表 HTTP adapter、filesystem 或 async disconnect integration coverage。
 - Firmware runtime 變更至少對既有 verified `build/web/` 執行 `make build COMPONENT=esp`；需同時重建 frontend 時執行預設 `make build`，使整包 app image 包含同一版本的前端。
 - `data/` 是 frontend source，`tools/web-build/` 依 target 獨立產生與驗證正式 embedded input `build/web/` 或靜態 demo `build/demo/`；`tools/release-build/` 只消費 `build/web/` 並管理 generated header 與 `build/esp-image/`。
 - Flash 必須先驗證 `build/esp-image/manifest.json`，並只使用該資料夾內的 discrete images；不得在 flash 時改用 `.pio/` 暫存 image。Manifest 必須包含 `userdata` offset／size／reserve，驗證器必須拒絕任何覆寫該範圍的 release image。

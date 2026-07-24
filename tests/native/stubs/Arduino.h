@@ -57,6 +57,10 @@ class String {
     return value_ == (value == nullptr ? "" : value);
   }
 
+  bool operator==(const String &value) const {
+    return value_ == value.value_;
+  }
+
  private:
   std::string value_;
 };
