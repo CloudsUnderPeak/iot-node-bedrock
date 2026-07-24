@@ -3,33 +3,25 @@
 #include "device/DeviceEndpoints.h"
 #include "shared/ApiResponse.h"
 #include "storage/StorageEndpoints.h"
-#include "modules/storage/UserFilePolicy.h"
-
 #include <cstring>
 
-Result ApiRouter::begin(ConfigService *configService,
-                        WifiManager *wifiManager,
-                        WifiScanner *wifiScanner,
-                        const FlashStorage *flashStorage,
-                        UserDataStorage *userData,
-                        StorageLifecycle *storageLifecycle,
-                        AuthService *authService,
-                        RuntimeActionScheduler *runtime) {
-  if (configService == nullptr || wifiManager == nullptr || wifiScanner == nullptr ||
-      flashStorage == nullptr || userData == nullptr || storageLifecycle == nullptr ||
-      authService == nullptr || runtime == nullptr) {
-    return invalidInput("missing API router dependencies");
-  }
-  configService_ = configService;
-  flashStorage_ = flashStorage;
-  userData_ = userData;
-  authService_ = authService;
+Result ApiRouter::begin(const ApiRouterDeps &deps) {
+  configService_ = &deps.configService;
+  flashStorage_ = &deps.flashStorage;
+  userData_ = &deps.userData;
+  authService_ = &deps.authService;
 
-  Result result = authEndpoints_.begin(configService, authService, runtime);
+  Result result = authEndpoints_.begin(
+      &deps.configService, &deps.authService, &deps.runtime);
   if (!result.ok()) return result;
-  result = wifiEndpoints_.begin(configService, wifiManager, wifiScanner, runtime);
+  result = wifiEndpoints_.begin(
+      &deps.configService,
+      &deps.wifiManager,
+      &deps.wifiScanner,
+      &deps.runtime);
   if (!result.ok()) return result;
-  return systemEndpoints_.begin(configService, storageLifecycle, runtime);
+  return systemEndpoints_.begin(
+      &deps.configService, &deps.storageLifecycle, &deps.runtime);
 }
 
 Api::Response ApiRouter::dispatch(const Api::Request &request) {
@@ -145,19 +137,17 @@ ApiRouter::FileUploadStart ApiRouter::prepareFileUpload(
     const char *path,
     size_t contentLength) {
   FileUploadStart start;
-  if (!authorized(token)) {
-    start.response = unauthorized();
+  const StreamingFileRequest request =
+      prepareStreamingFileRequest(token, path);
+  if (!request.ready) {
+    start.response = request.response;
     return start;
   }
-  char name[UserFilePolicy::kMaxFilenameBytes + 1]{};
-  if (!fileNameFromPath(path, name, sizeof(name))) {
-    start.response = Api::problem(404, "not_found", "not found");
-    return start;
-  }
-  const UserDataUploadBegin storageStart = userData_->beginUpload(name, contentLength);
+  const UserDataUploadBegin storageStart =
+      userData_->beginUpload(request.name, contentLength);
   start.maxUploadBytes = storageStart.maxUploadBytes;
   if (!storageStart.result.ok()) {
-    start.response = UserFileEndpoints::fromStorageResult(
+    start.response = fileStorageError(
         storageStart.result, storageStart.maxUploadBytes);
     return start;
   }
@@ -196,19 +186,17 @@ ApiRouter::FileDownloadStart ApiRouter::prepareFileDownload(
     const char *path,
     const char *rangeHeader) {
   FileDownloadStart start;
-  if (!authorized(token)) {
-    start.response = unauthorized();
+  const StreamingFileRequest request =
+      prepareStreamingFileRequest(token, path);
+  if (!request.ready) {
+    start.response = request.response;
     return start;
   }
-  char name[UserFilePolicy::kMaxFilenameBytes + 1]{};
-  if (!fileNameFromPath(path, name, sizeof(name))) {
-    start.response = Api::problem(404, "not_found", "not found");
-    return start;
-  }
-  const UserDataDownloadBegin storageStart = userData_->beginDownload(name, rangeHeader);
+  const UserDataDownloadBegin storageStart =
+      userData_->beginDownload(request.name, rangeHeader);
   start.fileSize = storageStart.fileSize;
   if (!storageStart.result.ok()) {
-    start.response = UserFileEndpoints::fromStorageResult(
+    start.response = fileStorageError(
         storageStart.result, storageStart.fileSize);
     return start;
   }
@@ -229,6 +217,29 @@ UserDataReadResult ApiRouter::readFileDownload(uint32_t sessionId,
 
 void ApiRouter::finishFileDownload(uint32_t sessionId) {
   userData_->finishDownload(sessionId);
+}
+
+ApiRouter::StreamingFileRequest ApiRouter::prepareStreamingFileRequest(
+    const String &token,
+    const char *path) const {
+  StreamingFileRequest request;
+  if (!authorized(token)) {
+    request.response = unauthorized();
+    return request;
+  }
+  if (!fileNameFromPath(path, request.name, sizeof(request.name))) {
+    request.response = Api::problem(404, "not_found", "not found");
+    return request;
+  }
+  request.ready = true;
+  request.response = Api::ok("{}");
+  return request;
+}
+
+Api::Response ApiRouter::fileStorageError(
+    const UserDataFileResult &result,
+    size_t detailBytes) {
+  return UserFileEndpoints::fromStorageResult(result, detailBytes);
 }
 
 bool ApiRouter::fileNameFromPath(const char *path,

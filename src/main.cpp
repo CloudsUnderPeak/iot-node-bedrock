@@ -221,10 +221,17 @@ void setup() {
   Serial.printf("runtime: start: %s (%u)\n",
                 runtimeResult.message, static_cast<unsigned>(runtimeResult.code));
 
-  const Result routerResult = apiRouter.begin(
-      &configService, &wifiManager, &wifiScanner,
-      &flashStorage, &userDataStorage, &storageLifecycle,
-      &authService, &runtimeActions);
+  const ApiRouterDeps routerDeps{
+      configService,
+      wifiManager,
+      wifiScanner,
+      flashStorage,
+      userDataStorage,
+      storageLifecycle,
+      authService,
+      runtimeActions,
+  };
+  const Result routerResult = apiRouter.begin(routerDeps);
   Serial.printf("api: start: %s (%u)\n",
                 routerResult.message, static_cast<unsigned>(routerResult.code));
 

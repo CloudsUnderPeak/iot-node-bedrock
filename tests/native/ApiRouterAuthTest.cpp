@@ -25,8 +25,17 @@ struct RouterFixture {
 
   RouterFixture() {
     runtime.available = true;
-    expect(router.begin(&config, &wifi, &scanner, &flash, &userData,
-                        &lifecycle, &auth, &runtime).ok(),
+    const ApiRouterDeps deps{
+        config,
+        wifi,
+        scanner,
+        flash,
+        userData,
+        lifecycle,
+        auth,
+        runtime,
+    };
+    expect(router.begin(deps).ok(),
            "router should initialize with complete dependencies");
   }
 };
@@ -153,6 +162,17 @@ void testDynamicFileAuthorizationAndTransport() {
   expect(download.ready && download.response.statusCode == 200 &&
              download.sessionId == 42 && fixture.userData.downloadBeginCount == 1,
          "authorized download preparation must open a storage session");
+
+  upload = fixture.router.prepareFileUpload(
+      "valid-token", "/api/storage/files/bad/name", 12);
+  expect(!upload.ready && upload.response.statusCode == 404 &&
+             fixture.userData.uploadBeginCount == 1,
+         "invalid upload path must not open another storage session");
+  download = fixture.router.prepareFileDownload(
+      "valid-token", "/api/storage/files/bad/name", "");
+  expect(!download.ready && download.response.statusCode == 404 &&
+             fixture.userData.downloadBeginCount == 1,
+         "invalid download path must not open another storage session");
 }
 
 void testUnknownRoutesRemainNotFound() {

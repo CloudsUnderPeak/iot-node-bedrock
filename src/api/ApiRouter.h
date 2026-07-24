@@ -12,8 +12,20 @@
 #include "modules/storage/FlashStorage.h"
 #include "modules/storage/StorageLifecycle.h"
 #include "modules/storage/UserDataStorage.h"
+#include "modules/storage/UserFilePolicy.h"
 #include "modules/wifi/WifiManager.h"
 #include "modules/wifi/WifiScanner.h"
+
+struct ApiRouterDeps {
+  ConfigService &configService;
+  WifiManager &wifiManager;
+  WifiScanner &wifiScanner;
+  const FlashStorage &flashStorage;
+  UserDataStorage &userData;
+  StorageLifecycle &storageLifecycle;
+  AuthService &authService;
+  RuntimeActionScheduler &runtime;
+};
 
 // Lists every REST/serial URL and delegates directly to the matching endpoint.
 class ApiRouter {
@@ -35,14 +47,7 @@ class ApiRouter {
     Api::Response response;
   };
 
-  Result begin(ConfigService *configService,
-               WifiManager *wifiManager,
-               WifiScanner *wifiScanner,
-               const FlashStorage *flashStorage,
-               UserDataStorage *userData,
-               StorageLifecycle *storageLifecycle,
-               AuthService *authService,
-               RuntimeActionScheduler *runtime);
+  Result begin(const ApiRouterDeps &deps);
   Api::Response dispatch(const Api::Request &request);
   FileUploadStart prepareFileUpload(const String &token,
                                     const char *path,
@@ -62,6 +67,12 @@ class ApiRouter {
   void finishFileDownload(uint32_t sessionId);
 
  private:
+  struct StreamingFileRequest {
+    bool ready = false;
+    char name[UserFilePolicy::kMaxFilenameBytes + 1]{};
+    Api::Response response;
+  };
+
   ConfigService *configService_ = nullptr;
   const FlashStorage *flashStorage_ = nullptr;
   UserDataStorage *userData_ = nullptr;
@@ -72,6 +83,12 @@ class ApiRouter {
 
   bool authorized(const Api::Request &request) const;
   bool authorized(const String &token) const;
+  StreamingFileRequest prepareStreamingFileRequest(
+      const String &token,
+      const char *path) const;
+  static Api::Response fileStorageError(
+      const UserDataFileResult &result,
+      size_t detailBytes = 0);
   static bool fileNameFromPath(const char *path,
                                char *name,
                                size_t nameSize);

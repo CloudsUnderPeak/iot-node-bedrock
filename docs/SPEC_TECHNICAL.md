@@ -26,7 +26,7 @@ Arduino loop <──────────────────────
 | 模組 | 責任 |
 | --- | --- |
 | `src/main.cpp` | Service 組裝、boot、主迴圈順序與服務健康 log；不實作 feature business rule。 |
-| `api/ApiRouter.*` | 在單一檔案直接列出 method、完整 URL、auth 與 endpoint 呼叫。 |
+| `api/ApiRouter.*` | 透過 `ApiRouterDeps` 一次接收必備 reference，並在單一檔案直接列出 method、完整 URL、auth 與 endpoint 呼叫。 |
 | `api/shared/*` | Transport-neutral types、response/JSON serialization 與 JSON reader。 |
 | `api/alive/*` | `GET /api/alive`。 |
 | `api/device/*` | `GET /api/device`。 |
@@ -57,6 +57,7 @@ Arduino loop <──────────────────────
 - `ApiRouter.cpp` 是 URL 到 endpoint 的唯一可讀入口；不得再加入 Action enum → switch 的第二段轉送。
 - 受保護 URL 在 Router 的對應 branch 明確呼叫 `authorized()`，權限與 URL/handler 放在一起閱讀。
 - Dynamic user-file GET／PUT／DELETE 也必須先通過 Router authorization，再進入 HTTP streaming adapter、serial transport rejection 或 JSON delete handler。Unknown method/path 固定回 `404`；不改成全域 `401`，以保留 not-found contract。此直接分支結構已是 default-deny handler dispatch，不另建 route table 或 Action enum。
+- HTTP streaming upload／download 在 `ApiRouter` 共用同一個 request preparation：依序驗證 token、解析單層 public filename，再進入 storage session；storage failure 統一交由 `UserFileEndpoints::fromStorageResult()` 映射，不在兩條流程複製 status contract。
 - Resource API 可同步持久化設定，但 Wi-Fi、mDNS、captive DNS 與 restart side effect 只能送入 runtime scheduler。
 - 需要 runtime side effect 的 persisted update 必須先確認 scheduler ready，再 commit，最後排程；scheduler 在 ready 後不得拒絕 action，避免已持久化卻回傳完整失敗。
 - HTTP adapter 只解析 transport 資料並送 response；Console 不依賴 HTTP helper。
