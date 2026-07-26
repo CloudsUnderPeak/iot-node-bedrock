@@ -3,10 +3,12 @@
 #include "device/DeviceEndpoints.h"
 #include "shared/ApiResponse.h"
 #include "storage/StorageEndpoints.h"
+#include "web/WebEndpoints.h"
 #include <cstring>
 
 Result ApiRouter::begin(const ApiRouterDeps &deps) {
   configService_ = &deps.configService;
+  embeddedWebAssets_ = &deps.embeddedWebAssets;
   flashStorage_ = &deps.flashStorage;
   userData_ = &deps.userData;
   authService_ = &deps.authService;
@@ -33,6 +35,11 @@ Api::Response ApiRouter::dispatch(const Api::Request &request) {
   // /api/device
   if (request.matches(Api::Method::Get, "/api/device")) {
     return DeviceEndpoints::get(*configService_);
+  }
+
+  // /api/web
+  if (request.matches(Api::Method::Get, "/api/web")) {
+    return WebEndpoints::get(*embeddedWebAssets_);
   }
 
   // /api/storage

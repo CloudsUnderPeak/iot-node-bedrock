@@ -1,6 +1,6 @@
 # API Reference
 
-日期：2026-07-21
+日期：2026-07-26
 
 本文件是提供整合開發者使用的 REST／serial API contract。產品行為與待決需求記錄於 [SPEC_BEHAVIOR.md](SPEC_BEHAVIOR.md)；內部 dispatcher 組織不屬於本文件。
 
@@ -135,6 +135,7 @@ curl -H 'Authorization: Bearer <token>' \
 | `GET` | `/index.html` | 否 | 韌體內嵌管理頁。 |
 | `GET` | `/api/alive` | 否 | 基本 API 存活檢查。 |
 | `GET` | `/api/device` | 否 | 裝置與 runtime 資訊。 |
+| `GET` | `/api/web` | 否 | 目前內嵌 Web bundle 的來源與 SHA-256。 |
 | `GET` | `/api/wifi` | 否 | Wi-Fi runtime 狀態與可設定欄位。 |
 | `GET` | `/api/wifi/scan` | 是 | 掃描附近 AP；只回 RSSI 大於 `-75 dBm` 的網路，最多 20 筆、單一掃描工作且至少間隔 10 秒。 |
 | `POST` | `/api/wifi/connect` | 是 | 送出 SSID／password，非同步連線並在驗證成功後由 firmware 自動保存。 |
@@ -249,6 +250,31 @@ Captive portal detection endpoints 皆為 `GET`、不需登入，在 AP active �
 ```
 
 `config_state` 可能為 `persisted`、`factory_defaults_created` 或 `recovery_defaults`。只有 recovery path 會讓 `config_recovery_reason` 不是 `none`；目前可能為 `unsupported_schema`、`storage_error` 或 `invalid_persisted_config`，且不包含設定值或其他敏感內容。
+
+## Web
+
+### `GET /api/web`
+
+公開、唯讀，不需要 Bearer token。回報目前 app image 實際內嵌的 Web bundle identity：
+
+```json
+{
+  "success": true,
+  "data": {
+    "source": "builtin",
+    "sha256": "5ca5c74f06bbfb3205d9754690cf955f685f0cd08f9ee0b53f8045f23a5c7709"
+  },
+  "message": "ok"
+}
+```
+
+`source` 只可能為 `builtin` 或 `user`。`sha256` 是 64 個小寫十六進位字元，對 build 完成後、實際編譯進 firmware 的完整 Web 輸出樹計算；它與同一 release snapshot 的 `web-manifest.json` 及 `binary/manifest.json` 中 `web_sha256` 相同。檔案相對路徑、檔案大小、檔案內容或 raw／gzip 輸出改變都會改變此值。
+
+此 resource 不回傳 version、檔案數量、payload 大小或 `user_web_sha256`。它只能識別 Web bundle，不代表整包 firmware image hash。Serial adapter 可使用同一 contract：
+
+```text
+api GET /api/web
+```
 
 ## Auth Endpoints
 
@@ -537,6 +563,7 @@ config show|get|set|changes|revert|status|commit ...
 
 ```text
 api GET /api/wifi
+api GET /api/web
 api GET /api/wifi/scan token=<token>
 api GET /api/auth
 api POST /api/auth/login {"username":"admin","password":"password"}

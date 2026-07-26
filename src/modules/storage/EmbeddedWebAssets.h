@@ -20,6 +20,8 @@ class EmbeddedWebAssets {
   const EmbeddedWebAsset *find(const char *path) const;
   size_t count() const;
   size_t payloadBytes() const;
+  const char *source() const;
+  const char *sha256() const;
 
  private:
   bool ready_ = false;

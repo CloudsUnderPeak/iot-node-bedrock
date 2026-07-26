@@ -7,6 +7,7 @@
 #include "api/auth/AuthEndpoints.h"
 #include "api/storage/StorageEndpoints.h"
 #include "api/system/SystemEndpoints.h"
+#include "api/web/WebEndpoints.h"
 #include "api/wifi/WifiEndpoints.h"
 
 namespace {
@@ -24,6 +25,17 @@ Api::Request jsonRequest(JsonDocument &document, const char *json) {
   request.hasJsonBody = true;
   request.body = document.as<JsonVariantConst>();
   return request;
+}
+
+void testWebIdentityReportsOnlySourceAndSha256() {
+  EmbeddedWebAssets assets;
+  const Api::Response response = WebEndpoints::get(assets);
+  expect(response.success && response.statusCode == 200 &&
+             response.data.c_str() == std::string(
+                 "{\"source\":\"builtin\",\"sha256\":"
+                 "\"0123456789abcdef0123456789abcdef0123456789abcdef"
+                 "0123456789abcdef\"}"),
+         "web identity must expose only the selected source and embedded tree SHA-256");
 }
 
 void testStorageReportsFlashAppAndUploadCapacity() {
@@ -424,6 +436,7 @@ void testWifiConnectionStatusHidesInternalTransaction() {
 }  // namespace
 
 int main() {
+  testWebIdentityReportsOnlySourceAndSha256();
   testStorageReportsFlashAppAndUploadCapacity();
   testUploadCapacityKeepsReserveAndAlignment();
   testSystemUpdatePreflightsRuntime();

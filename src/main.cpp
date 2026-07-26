@@ -252,6 +252,7 @@ void setup() {
       configService,
       wifiManager,
       wifiScanner,
+      embeddedWebAssets,
       flashStorage,
       userDataStorage,
       storageLifecycle,

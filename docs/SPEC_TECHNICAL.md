@@ -31,6 +31,7 @@ Arduino loop <──────────────────────
 | `api/shared/*` | Transport-neutral types、response/JSON serialization 與 JSON reader。 |
 | `api/alive/*` | `GET /api/alive`。 |
 | `api/device/*` | `GET /api/device`。 |
+| `api/web/*` | `GET /api/web`；把 build-time Web identity 映射為公開 response。 |
 | `api/storage/*` | `GET /api/storage` 與 user-file list／delete response mapping。 |
 | `api/auth/*` | `/api/auth` 與 `/api/auth/*` endpoints。 |
 | `api/system/*` | `/api/system` 與 `/api/system/*` endpoints。 |
@@ -43,7 +44,7 @@ Arduino loop <──────────────────────
 | `modules/wifi/WifiScanner.*` | scan busy/cooldown、RSSI 門檻、排序、top 20 與 encryption mapping 的唯一 owner。 |
 | `modules/wifi/WifiRadio.*` | HTTP/loop task 對 Arduino Wi-Fi driver 的共用 mutex。 |
 | `modules/http/*` | HTTP transport、static assets 與 response send adapter。 |
-| `modules/storage/EmbeddedWebAssets.*` | 查找 release build 編譯進 app image 的 gzip 前端資產與 payload 大小。 |
+| `modules/storage/EmbeddedWebAssets.*` | 查找 release build 編譯進 app image 的 raw／gzip 前端資產，並公開 build-time Web source 與輸出樹 SHA-256。 |
 | `modules/storage/FlashStorage.*` | 讀取實際 flash partition table、running app image 大小與 app 剩餘容量。 |
 | `modules/storage/UserDataStorage.*` | 獨立 user-data LittleFS、stable capacity、single-operation gate，以及 upload／download／list／delete／inspection sessions。 |
 | `modules/storage/UserDataPath.*` | Console userdata path normalization；不接受 parent traversal、shell／glob 字元或截斷。 |
@@ -79,7 +80,7 @@ Arduino loop <──────────────────────
 ## Storage resource
 
 - `/api/storage` 回傳 `flash`、`app`、`user`；endpoint 擁有對外 JSON shape。Flash snapshot 列出 bootloader／partition table 固定區域及實際 partition offset／size，app snapshot 使用 running partition 與 `ESP.getSketchSize()`，user capacity 來自同一次 filesystem snapshot。
-- `app0` 固定為 `0x10000`–`0x200000`，大小 1984 KiB。`build/latest/web/` 的 raw 或 gzip 前端由 release tool 產生 C++ byte table並編譯進 firmware；release 不建立獨立 frontend filesystem image。`app.capacity.firmware_image_bytes` 已包含 `frontend_payload_bytes`，`available_bytes` 是 app partition 尚可供整包 firmware build 使用的位元組數。
+- `app0` 固定為 `0x10000`–`0x200000`，大小 1984 KiB。`build/latest/web/` 的 raw 或 gzip 前端由 release tool 產生 C++ byte table並編譯進 firmware；同一 generated header 也保存經 manifest 驗證的 `builtin`／`user` selection 與實際輸出樹 `web_sha256`，供 `/api/web` 直接讀取，不在裝置上重新掃描或 hash 資產。Release 不建立獨立 frontend filesystem image。`app.capacity.firmware_image_bytes` 已包含 `frontend_payload_bytes`，`available_bytes` 是 app partition 尚可供整包 firmware build 使用的位元組數。
 - `userdata` physical partition 固定為 `0x200000`–`0x3e8000`，大小 1952 KiB，使用 LittleFS-compatible `spiffs` subtype。對外 quota 從 raw total/free 各扣除 64 KiB reserve，再向下對齊 4 KiB allocation unit；`available_bytes` 與 `max_upload_bytes` 使用同一值，表示當下可接受的單一新檔 payload 上限。
 - `user_nvs` 固定為 `0x3e8000`–`0x3f0000`，大小 32 KiB。`ArduinoPreferencesBackend` 將 `PreferencesConfigStore` 的 `devcfg_a`、`devcfg_b`、`devcfg_meta` namespace 都明確指定此 partition；前端 20 KiB 預設 `nvs` 除 ESP32 系統與 PHY 資料外，另以 `storage_meta` namespace 保存本專案的三個 storage lifecycle key，reset API 不得 erase 該 partition。
 - `UserDataStorage` 是所有 user volume handle 的唯一 owner。Binary semaphore 形成 HTTP upload／download／list／delete 與 console `ls`／`stat` 共用的 non-blocking single-operation gate；busy 立即返回，不跨 callback 持有 mutex，也不允許第二個 writer 或 reader 同時打開 filesystem handle。
@@ -139,7 +140,7 @@ Critical section 內不得執行 NVS、JSON、Wi-Fi、Serial 或其他長操作�
 
 ## 測試、logging 與嵌入式限制
 
-- Native test 唯一入口為 `tools/native-test/test_native.sh`；目前測試 config／IPv4 validation、ConfigService 原子欄位群組更新與故障隔離、PreferencesConfigStore slot／marker fault injection、AuthService session lifecycle／concurrency、WifiManager driver/clock seam 與 timeout／IPv4／disconnect／subnet overlap／commit-finalize-rollback failure 狀態、Wi-Fi payload、response codec、HTTP JSON transport parsing、user filename／MIME／Range／cursor／inspection path、console config staging、ApiRouter exact/dynamic runtime authorization matrix、web preview/minifier/deterministic gzip、release partition/manifest/path/hash protection，以及 Router／HTTP route parity。Regex parity 只視為 route registration lint，不代表 HTTP adapter 或 filesystem integration coverage。
+- Native test 唯一入口為 `tools/native-test/test_native.sh`；目前測試 config／IPv4 validation、ConfigService 原子欄位群組更新與故障隔離、PreferencesConfigStore slot／marker fault injection、AuthService session lifecycle／concurrency、WifiManager driver/clock seam 與 timeout／IPv4／disconnect／subnet overlap／commit-finalize-rollback failure 狀態、Wi-Fi payload、response codec、HTTP JSON transport parsing、user filename／MIME／Range／cursor／inspection path、console config staging、ApiRouter exact/dynamic runtime authorization matrix、Web identity response 與 generated metadata、web preview/minifier/deterministic gzip、release partition/manifest/path/hash protection，以及 Router／HTTP route parity。Regex parity 只視為 route registration lint，不代表 HTTP adapter 或 filesystem integration coverage。
 - Firmware runtime 變更至少對既有 verified production `build/latest/web/` 執行 `make esp`；需同時重建 frontend 時執行 `make build`，使整包 app image 包含同一版本的前端。
 - `builtin-web/` 是專案預設 frontend source，`user-web/` 接受使用者 prebuilt static output；`tools/web-build/` 產生與驗證 `build/latest/web/`，`tools/release-build/` 只消費 production web 並管理 generated header、binary、manifest、`firmware.img` 與快照。
 - `VERSION` 保存純 `MAJOR.MINOR.PATCH`，目前為 `0.8.0`；顯示與 tag 使用 `v0.8.0`。Firmware 與 web manifest version 必須一致。本機 dirty build 允許且 manifest 記錄 `git_dirty: true`；official CI release 必須拒絕 dirty worktree。

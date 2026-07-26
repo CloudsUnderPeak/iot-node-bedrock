@@ -75,6 +75,7 @@ void ApiServer::registerRoutes() {
       };
   server_.on("/api/alive", HTTP_GET, [this](AsyncWebServerRequest *request) { dispatchNoBody(request, Api::Method::Get); });
   server_.on("/api/device", HTTP_GET, [this](AsyncWebServerRequest *request) { dispatchNoBody(request, Api::Method::Get); });
+  server_.on("/api/web", HTTP_GET, [this](AsyncWebServerRequest *request) { dispatchNoBody(request, Api::Method::Get); });
   server_.on("/api/wifi", HTTP_GET, [this](AsyncWebServerRequest *request) { dispatchNoBody(request, Api::Method::Get); });
   server_.on("/api/wifi", HTTP_PUT, [this](AsyncWebServerRequest *request) { dispatchJson(request, Api::Method::Put); }, nullptr, jsonBody);
   server_.on("/api/wifi/scan", HTTP_GET, [this](AsyncWebServerRequest *request) { dispatchNoBody(request, Api::Method::Get); });

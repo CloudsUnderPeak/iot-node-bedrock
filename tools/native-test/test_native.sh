@@ -134,6 +134,7 @@ g++ -std=c++17 -Wall -Wextra -Werror \
   "$project_dir/src/api/auth/AuthEndpoints.cpp" \
   "$project_dir/src/api/storage/StorageEndpoints.cpp" \
   "$project_dir/src/api/system/SystemEndpoints.cpp" \
+  "$project_dir/src/api/web/WebEndpoints.cpp" \
   "$project_dir/src/api/wifi/WifiEndpoints.cpp" \
   "$project_dir/src/api/wifi/WifiPayload.cpp" \
   "$project_dir/src/api/shared/ApiTypes.cpp" \
@@ -159,6 +160,7 @@ g++ -std=c++17 -Wall -Wextra -Werror \
   "$project_dir/src/api/storage/StorageEndpoints.cpp" \
   "$project_dir/src/api/storage/UserFileEndpoints.cpp" \
   "$project_dir/src/api/system/SystemEndpoints.cpp" \
+  "$project_dir/src/api/web/WebEndpoints.cpp" \
   "$project_dir/src/api/wifi/WifiEndpoints.cpp" \
   "$project_dir/src/api/wifi/WifiPayload.cpp" \
   "$project_dir/src/api/shared/ApiTypes.cpp" \

@@ -9,6 +9,7 @@
 #include "modules/auth/AuthService.h"
 #include "modules/config/ConfigService.h"
 #include "modules/runtime/RuntimeActionScheduler.h"
+#include "modules/storage/EmbeddedWebAssets.h"
 #include "modules/storage/FlashStorage.h"
 #include "modules/storage/StorageLifecycle.h"
 #include "modules/storage/UserDataStorage.h"
@@ -20,6 +21,7 @@ struct ApiRouterDeps {
   ConfigService &configService;
   WifiManager &wifiManager;
   WifiScanner &wifiScanner;
+  const EmbeddedWebAssets &embeddedWebAssets;
   const FlashStorage &flashStorage;
   UserDataStorage &userData;
   StorageLifecycle &storageLifecycle;
@@ -74,6 +76,7 @@ class ApiRouter {
   };
 
   ConfigService *configService_ = nullptr;
+  const EmbeddedWebAssets *embeddedWebAssets_ = nullptr;
   const FlashStorage *flashStorage_ = nullptr;
   UserDataStorage *userData_ = nullptr;
   AuthService *authService_ = nullptr;

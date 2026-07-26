@@ -41,7 +41,8 @@ Wi-Fi 設定以 REST API 為核心，內建網頁只是 REST client。同一套�
 
 ## 狀態查詢與 REST-first 操作
 
-- `GET /api/device`、`GET /api/storage`、`GET /api/wifi` 與 `GET /api/auth` 公開；Wi-Fi scan／connect、auth session 與所有 user-file endpoint（包含 list／download）需要有效 Bearer token。
+- `GET /api/device`、`GET /api/web`、`GET /api/storage`、`GET /api/wifi` 與 `GET /api/auth` 公開；Wi-Fi scan／connect、auth session 與所有 user-file endpoint（包含 list／download）需要有效 Bearer token。
+- `GET /api/web` 只回報目前 app image 內嵌前端的 `builtin`／`user` 來源與實際輸出檔案樹 SHA-256，不公開 version、檔案數量、payload 大小或 user source hash。此 hash 用於對照 release manifest 與辨識 Web bundle 是否為預期版本，不代表整包 firmware image hash。
 - `GET /api/storage` 回報完整 flash partition、1984 KiB `app0` 的整包韌體／前端／剩餘容量、32 KiB `user_nvs`，以及獨立 `userdata` 的可上傳容量。前端是目前 app image 的一部分，不再占用獨立 filesystem partition。
 - `user.capacity.available_bytes` 必須等於 `user.limits.max_upload_bytes`，代表以當下狀態可接受的單一新檔 payload 上限。計算先保留 64 KiB，再向下對齊 4 KiB allocation unit；前端直接把這個數字呈現為可用空間，不加入模糊化的免責文字。
 - `userdata` 提供受保護的 file list、raw HTTP upload、raw HTTP download／single-range download 與 delete；公開檔名限制為 1–64 bytes ASCII，第一字元必須為英數，後續只允許英數、`.`、`_`、`-`，且不允許連續 `..`。

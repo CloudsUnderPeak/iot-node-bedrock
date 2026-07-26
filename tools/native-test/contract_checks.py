@@ -36,8 +36,8 @@ if router_routes != server_routes:
     print("Only in router:", sorted(router_routes - server_routes), file=sys.stderr)
     print("Only in HTTP server:", sorted(server_routes - router_routes), file=sys.stderr)
     raise SystemExit(1)
-if len(router_routes) != 20:
-    print(f"Expected 20 exact API routes, found {len(router_routes)}", file=sys.stderr)
+if len(router_routes) != 21:
+    print(f"Expected 21 exact API routes, found {len(router_routes)}", file=sys.stderr)
     raise SystemExit(1)
 
 dynamic_file_routes = {
@@ -390,7 +390,7 @@ for required in (
 
 release_builder = (project / "tools/release-build/build_release.py").read_text()
 for required in (
-    "generate_embedded_web_header()",
+    "generate_embedded_web_header(web_manifest)",
     '"frontend_delivery": "embedded"',
     '"app_available_size"',
     "APP_SIZE = 0x1F0000",

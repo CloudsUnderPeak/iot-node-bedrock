@@ -181,6 +181,31 @@ class ReleaseBuildTest(unittest.TestCase):
         with self.assertRaisesRegex(release.ReleaseError, "collision"):
             release.embedded_web_records(web_root)
 
+    def test_generated_header_embeds_validated_web_identity(self):
+        web_root = self.latest / "web"
+        web_root.mkdir(parents=True)
+        (web_root / "index.html").write_text("<html></html>", encoding="utf-8")
+        web_hash = release.tree_sha256(web_root)
+
+        release.generate_embedded_web_header(
+            {"web": "user", "web_sha256": web_hash}
+        )
+
+        generated = release.EMBEDDED_WEB_HEADER.read_text(encoding="utf-8")
+        self.assertIn('constexpr char kWebSource[] = "user";', generated)
+        self.assertIn(
+            f'constexpr char kWebSha256[] = "{web_hash}";',
+            generated,
+        )
+        with self.assertRaisesRegex(release.ReleaseError, "invalid source"):
+            release.generate_embedded_web_header(
+                {"web": "custom", "web_sha256": web_hash}
+            )
+        with self.assertRaisesRegex(release.ReleaseError, "invalid SHA-256"):
+            release.generate_embedded_web_header(
+                {"web": "builtin", "web_sha256": "not-a-hash"}
+            )
+
     def test_firmware_package_is_flat_and_matches_binary(self):
         snapshot = self.write_valid_snapshot()
 

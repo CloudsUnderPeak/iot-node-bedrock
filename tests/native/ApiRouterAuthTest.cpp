@@ -16,6 +16,7 @@ struct RouterFixture {
   ConfigService config;
   WifiManager wifi;
   WifiScanner scanner;
+  EmbeddedWebAssets web;
   FlashStorage flash;
   UserDataStorage userData;
   StorageLifecycle lifecycle;
@@ -29,6 +30,7 @@ struct RouterFixture {
         config,
         wifi,
         scanner,
+        web,
         flash,
         userData,
         lifecycle,
@@ -63,6 +65,7 @@ void testExactRouteAuthorizationMatrix() {
   const RouteExpectation routes[] = {
       {Api::Method::Get, "/api/alive", false, 200},
       {Api::Method::Get, "/api/device", false, 200},
+      {Api::Method::Get, "/api/web", false, 200},
       {Api::Method::Get, "/api/storage", false, 200},
       {Api::Method::Get, "/api/storage/files", true, 200},
       {Api::Method::Get, "/api/auth", false, 200},
@@ -106,6 +109,20 @@ void testExactRouteAuthorizationMatrix() {
     expect(valid.statusCode == route.validStatus,
            "route must return its handler status for a valid token");
   }
+}
+
+void testWebIdentityMatchesAcrossTransports() {
+  RouterFixture fixture;
+  const Api::Response http = fixture.router.dispatch(
+      requestFor(Api::Method::Get, "/api/web", "", Api::Transport::Http));
+  const Api::Response serial = fixture.router.dispatch(
+      requestFor(Api::Method::Get, "/api/web", "", Api::Transport::Serial));
+  expect(http.success && serial.success && http.data == serial.data &&
+             http.data.c_str() == std::string(
+                 "{\"source\":\"builtin\",\"sha256\":"
+                 "\"0123456789abcdef0123456789abcdef0123456789abcdef"
+                 "0123456789abcdef\"}"),
+         "HTTP and serial must share the same public web identity contract");
 }
 
 void testDynamicFileAuthorizationAndTransport() {
@@ -188,6 +205,7 @@ void testUnknownRoutesRemainNotFound() {
 
 int main() {
   testExactRouteAuthorizationMatrix();
+  testWebIdentityMatchesAcrossTransports();
   testDynamicFileAuthorizationAndTransport();
   testUnknownRoutesRemainNotFound();
   if (failures != 0) {
