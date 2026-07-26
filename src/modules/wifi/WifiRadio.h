@@ -9,6 +9,7 @@
 class WifiRadio {
  public:
   Result begin();
+  bool ready() const;
   bool lock(TickType_t timeoutTicks);
   void unlock();
 

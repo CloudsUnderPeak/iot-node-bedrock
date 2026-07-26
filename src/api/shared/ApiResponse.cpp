@@ -67,6 +67,13 @@ Response problem(int statusCode,
   return error(statusCode, json(data), message);
 }
 
+Response unauthorized(const char *message) {
+  JsonDocument data;
+  data["code"] = "unauthorized";
+  data["authenticated"] = false;
+  return error(401, json(data), message);
+}
+
 Response decodeError(const JsonDecodeError &error) {
   return problem(400, error.code, error.message, error.field.c_str());
 }

@@ -15,6 +15,7 @@ Response problem(int statusCode,
                  const char *code,
                  const char *message,
                  const char *field = nullptr);
+Response unauthorized(const char *message = "unauthorized");
 Response decodeError(const JsonDecodeError &error);
 String json(JsonDocument &document);
 String serialize(const Response &response);

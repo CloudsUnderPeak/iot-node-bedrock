@@ -36,7 +36,7 @@ Api::Response AuthEndpoints::login(const Api::Request &request) {
 
   String token;
   if (!authService_->login(username, password, token).ok()) {
-    return Api::error(401, "{\"code\":\"unauthorized\",\"authenticated\":false}", "invalid credentials");
+    return Api::unauthorized("invalid credentials");
   }
   JsonDocument data;
   data["authenticated"] = true;

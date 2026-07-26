@@ -142,6 +142,18 @@ void testJsonSerialization() {
   expect(!document["success"].as<bool>(), "serialized response should retain success=false");
   expect(document["message"].as<const char *>() == std::string("bad\nfield"),
          "serialized response should retain message");
+
+  const Api::Response unauthorized = Api::unauthorized("invalid credentials");
+  document.clear();
+  expect(!deserializeJson(document, unauthorized.data.c_str()),
+         "unauthorized response data should be valid JSON");
+  expect(unauthorized.statusCode == 401 && !unauthorized.success,
+         "unauthorized response should retain its status and failure state");
+  expect(document["code"].as<const char *>() == std::string("unauthorized") &&
+             !document["authenticated"].as<bool>(),
+         "unauthorized response should use the shared structured payload");
+  expect(unauthorized.message == "invalid credentials",
+         "unauthorized response should preserve the caller message");
 }
 
 void testRequestMatching() {

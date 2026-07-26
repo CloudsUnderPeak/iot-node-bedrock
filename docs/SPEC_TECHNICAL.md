@@ -5,7 +5,7 @@
 ## 程式進入點與執行流程
 
 - `main.cpp` 是唯一 composition root，直接擁有具體 service、Arduino `setup()`／`loop()`、boot order 與每個 tick 的 poll order。
-- 只供 `main.cpp` 使用的 service instances、readiness flags 與 log helper 放 anonymous namespace，不另外建立只有一個使用者的 `FirmwareApp` wrapper。
+- 只供 `main.cpp` 使用的 service instances、subsystem callbacks 與 log helper 放 anonymous namespace，不另外建立只有一個使用者的 `FirmwareApp` wrapper。啟動順序、startup readiness 與 heartbeat health 由同一份 fixed-size subsystem registry 驅動，不另外維護平行 `xxxReady` flags。
 - Poll 順序固定為 runtime command、Wi-Fi state、網路服務同步、captive DNS、console、heartbeat。
 - 不建立 service locator 或通用 application framework。Interface 只用在具有故障注入或 host test 需求的硬體／持久化邊界，不為一般單一實作額外建立抽象層。
 
@@ -25,9 +25,10 @@ Arduino loop <──────────────────────
 
 | 模組 | 責任 |
 | --- | --- |
-| `src/main.cpp` | Service 組裝、boot、主迴圈順序與服務健康 log；heartbeat 逐欄輸出，避免單一長 format string／argument list，不實作 feature business rule。 |
+| `src/main.cpp` | Service 組裝、boot、主迴圈順序與服務健康 log；有序 subsystem descriptor 同時驅動 start callback、readiness、detail reporter 與 heartbeat，避免平行旗標及單一長 format string／argument list，不實作 feature business rule。 |
+| `core/SubsystemRegistry.h` | Fixed-size、無 heap 的 subsystem lifecycle descriptor；start 結果與 optional runtime health callback 共同決定 READY／FAIL。 |
 | `core/SemaphoreGuard.h` | FreeRTOS semaphore 的窄 RAII guard；優先用於具有多個 early return 的短生命週期 lock。 |
-| `api/ApiRouter.*` | 透過 `ApiRouterDeps` 一次接收必備 reference，並在單一檔案直接列出 method、完整 URL、auth 與 endpoint 呼叫。 |
+| `api/ApiRouter.*` | 透過 `ApiRouterDeps` 一次接收必備 reference；宣告式 route descriptor 在單一表列出 method、完整 URL、handler 與明確 public exception，未標註 access 的 route 結構上預設需要授權。 |
 | `api/shared/*` | Transport-neutral types、response/JSON serialization 與 JSON reader。 |
 | `api/alive/*` | `GET /api/alive`。 |
 | `api/device/*` | `GET /api/device`。 |
@@ -56,9 +57,10 @@ Arduino loop <──────────────────────
 ## API 與 transport 邊界
 
 - HTTP 與 serial 對相同 method/path/body 共用 `ApiRouter`，不得各自實作 business rule。
-- `ApiRouter.cpp` 是 URL 到 endpoint 的唯一可讀入口；不得再加入 Action enum → switch 的第二段轉送。
-- 受保護 URL 在 Router 的對應 branch 明確呼叫 `authorized()`，權限與 URL/handler 放在一起閱讀。
-- Dynamic user-file GET／PUT／DELETE 也必須先通過 Router authorization，再進入 HTTP streaming adapter、serial transport rejection 或 JSON delete handler。Unknown method/path 固定回 `404`；不改成全域 `401`，以保留 not-found contract。此直接分支結構已是 default-deny handler dispatch，不另建 route table 或 Action enum。
+- `ApiRouter.cpp` 是 URL 到 endpoint 的唯一可讀入口。Exact route 使用單一 descriptor table 與直接 member-handler pointer，不建立 Action enum → switch 的第二段轉送。
+- Route descriptor 的 access 預設為 protected；只有 behavior/API reference 明列的公開 route 可顯式標註 `Public`。Dispatcher 必須先完成 method/path match 與統一授權，再呼叫 handler，新增 route 不得依賴逐 branch 手寫授權。
+- Dynamic user-file GET／PUT／DELETE 因 HTTP streaming 與 serial transport 差異保留在 exact table 前的明確區塊，但三種 method 共用同一個 Router authorization gate。Unknown method/path 固定回 `404`；不改成全域 `401`，以保留 not-found contract。
+- Exact route metadata 必須可由 native authorization matrix 遍歷，逐條驗證 method、path、public/protected、missing/invalid/valid token 與 handler status；source parity 只補充確認 HTTP registration 沒有遺漏。
 - HTTP streaming upload／download 在 `ApiRouter` 共用同一個 request preparation：依序驗證 token、解析單層 public filename，再進入 storage session；storage failure 統一交由 `UserFileEndpoints::fromStorageResult()` 映射，不在兩條流程複製 status contract。
 - Resource API 可同步持久化設定，但 Wi-Fi、mDNS、captive DNS 與 restart side effect 只能送入 runtime scheduler。
 - 需要 runtime side effect 的 persisted update 必須先確認 scheduler ready，再 commit，最後排程；scheduler 在 ready 後不得拒絕 action，避免已持久化卻回傳完整失敗。
@@ -71,7 +73,7 @@ Arduino loop <──────────────────────
 ### 新增 API resource
 
 1. 先確認 behavior，並在 `SPEC_API_REFERENCE.md` 定義 method、path、auth、payload 與錯誤。
-2. 在 `ApiRouter.cpp` 加入 method、完整 URL、auth check 與 endpoint call。
+2. 在 `ApiRouter.cpp` 的 descriptor table 加入 method、完整 URL 與 handler；只有公開例外才顯式標註 `Public`，其他 route 使用預設 protected。
 3. 依 `/api/<segment>` 在同名目錄的 `*Endpoints` decode 並建立 response；共用 domain 行為放 service。
 4. Runtime side effect 排入 scheduler，不在 HTTP callback 或 resource handler 直接執行。
 5. HTTP 註冊 route；serial adapter不需增加同義 business command。
@@ -140,7 +142,7 @@ Critical section 內不得執行 NVS、JSON、Wi-Fi、Serial 或其他長操作�
 
 ## 測試、logging 與嵌入式限制
 
-- Native test 唯一入口為 `tools/native-test/test_native.sh`；目前測試 config／IPv4 validation、ConfigService 原子欄位群組更新與故障隔離、PreferencesConfigStore slot／marker fault injection、AuthService session lifecycle／concurrency、WifiManager driver/clock seam 與 timeout／IPv4／disconnect／subnet overlap／commit-finalize-rollback failure 狀態、Wi-Fi payload、response codec、HTTP JSON transport parsing、user filename／MIME／Range／cursor／inspection path、console config staging、ApiRouter exact/dynamic runtime authorization matrix、Web identity response（包含 none／null）、generated metadata、空前端 artifact protection、web preview/minifier/deterministic gzip、release partition/manifest/path/hash protection，以及 Router／HTTP route parity。Regex parity 只視為 route registration lint，不代表 HTTP adapter 或 filesystem integration coverage。
+- Native test 唯一入口為 `tools/native-test/test_native.sh`；目前測試 config／IPv4 validation、ConfigService 原子欄位群組更新與故障隔離、PreferencesConfigStore slot／marker fault injection、AuthService session lifecycle／concurrency、WifiManager driver/clock seam 與 timeout／IPv4／disconnect／subnet overlap／commit-finalize-rollback failure 狀態、Wi-Fi payload、response codec、HTTP JSON transport parsing、user filename／MIME／Range／cursor／inspection path、console config staging、subsystem registry start order/readiness/dynamic health、ApiRouter descriptor metadata 與 exact/dynamic runtime authorization matrix、Web identity response（包含 none／null）、generated metadata、空前端 artifact protection、web preview/minifier/deterministic gzip、release partition/manifest/path/hash protection，以及 Router／HTTP route parity。Regex parity 只視為 route registration lint，不代表 HTTP adapter 或 filesystem integration coverage。
 - Firmware runtime 變更至少對既有 verified production `build/latest/web/` 執行 `make esp`；需同時重建 frontend 時執行 `make build`，API-only firmware 使用 `make build WEB=none`。
 - `builtin-web/` 是專案預設 frontend source，`user-web/` 接受使用者 prebuilt static output；`tools/web-build/` 也可明確產生 `WEB=none` 的已驗證空 production web。`tools/release-build/` 只消費 production web 並管理 generated header、binary、manifest、`firmware.img` 與快照。
 - `VERSION` 保存純 `MAJOR.MINOR.PATCH`，目前為 `0.8.0`；顯示與 tag 使用 `v0.8.0`。Firmware 與 web manifest version 必須一致。本機 dirty build 允許且 manifest 記錄 `git_dirty: true`；official CI release 必須拒絕 dirty worktree。

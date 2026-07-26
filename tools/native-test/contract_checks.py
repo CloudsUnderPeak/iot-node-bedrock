@@ -7,13 +7,21 @@ router = (project / "src/api/ApiRouter.cpp").read_text()
 server = (project / "src/modules/http/ApiServer.cpp").read_text()
 wifi_manager = (project / "src/modules/wifi/WifiManager.cpp").read_text()
 wifi_driver = (project / "src/modules/wifi/ArduinoWifiDriver.cpp").read_text()
+main = (project / "src/main.cpp").read_text()
 
+route_entries = re.findall(
+    r'\{Api::Method::(Get|Post|Put|Delete),\s*"([^"]+)",\s*'
+    r'&ApiRouter::\w+(?:,\s*(RouteAccess::Public))?\s*\}',
+    router,
+)
 router_routes = {
     (method.upper(), path)
-    for method, path in re.findall(
-        r'request\.matches\(Api::Method::(Get|Post|Put|Delete),\s*"([^"]+)"\)',
-        router,
-    )
+    for method, path, _ in route_entries
+}
+public_router_routes = {
+    (method.upper(), path)
+    for method, path, access in route_entries
+    if access
 }
 server_routes = {
     (method, path)
@@ -39,6 +47,25 @@ if router_routes != server_routes:
 if len(router_routes) != 21:
     print(f"Expected 21 exact API routes, found {len(router_routes)}", file=sys.stderr)
     raise SystemExit(1)
+expected_public_routes = {
+    ("GET", "/api/alive"),
+    ("GET", "/api/device"),
+    ("GET", "/api/web"),
+    ("GET", "/api/storage"),
+    ("GET", "/api/auth"),
+    ("POST", "/api/auth/login"),
+    ("POST", "/api/auth/verify"),
+    ("GET", "/api/wifi"),
+}
+if public_router_routes != expected_public_routes:
+    print("Declarative Router public exceptions do not match the API contract", file=sys.stderr)
+    print("Unexpected public:", sorted(public_router_routes - expected_public_routes), file=sys.stderr)
+    print("Missing public:", sorted(expected_public_routes - public_router_routes), file=sys.stderr)
+    raise SystemExit(1)
+router_header = (project / "src/api/ApiRouter.h").read_text()
+if "RouteAccess access = RouteAccess::Protected" not in router_header:
+    print("Router entries must default to protected access", file=sys.stderr)
+    raise SystemExit(1)
 
 dynamic_file_routes = {
     method
@@ -55,6 +82,36 @@ if 'AsyncURIMatcher::exact("/api/storage")' not in server:
     raise SystemExit(1)
 
 print("API Router/HTTP route parity tests passed")
+
+if "Subsystem subsystems[]" not in main:
+    print("main.cpp must declare one ordered subsystem registry", file=sys.stderr)
+    raise SystemExit(1)
+if main.count("for (const Subsystem &subsystem : subsystems)") != 1:
+    print("heartbeat must traverse the subsystem registry exactly once", file=sys.stderr)
+    raise SystemExit(1)
+if main.count("for (Subsystem &subsystem : subsystems)") != 1:
+    print("setup must traverse the subsystem registry exactly once", file=sys.stderr)
+    raise SystemExit(1)
+for required in (
+    "startSubsystem(subsystem)",
+    "subsystemHealthy(subsystem)",
+    "subsystem.report(result)",
+):
+    if required not in main:
+        print(f"subsystem registry lifecycle is missing {required}", file=sys.stderr)
+        raise SystemExit(1)
+for obsolete in (
+    "bool configReady",
+    "bool assetsReady",
+    "bool flashStorageReady",
+    "bool userDataReady",
+    "bool authReady",
+    "bool runtimeReady",
+    "bool consoleReady",
+):
+    if obsolete in main:
+        print(f"parallel readiness flag remains outside the registry: {obsolete}", file=sys.stderr)
+        raise SystemExit(1)
 
 sta_timeout = wifi_manager[
     wifi_manager.index("if (current.staState == WifiLinkState::Connecting)") :

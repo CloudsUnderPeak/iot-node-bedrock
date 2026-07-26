@@ -1,6 +1,7 @@
 #include <Arduino.h>
 
 #include "api/ApiRouter.h"
+#include "core/SubsystemRegistry.h"
 #include "modules/runtime/RuntimeActionScheduler.h"
 #include "modules/auth/AuthService.h"
 #include "modules/captive/CaptivePortalDnsService.h"
@@ -45,13 +46,6 @@ ApiRouter apiRouter;
 ApiServer apiServer;
 ConsoleShell consoleShell;
 
-bool configReady = false;
-bool assetsReady = false;
-bool flashStorageReady = false;
-bool userDataReady = false;
-bool authReady = false;
-bool runtimeReady = false;
-bool consoleReady = false;
 uint32_t tick = 0;
 uint32_t lastHeartbeatMs = 0;
 
@@ -74,6 +68,217 @@ void printWifiStatus(const WifiStatus &status) {
                 status.staIp.toString().c_str(),
                 status.apIp.toString().c_str());
 }
+
+Result startUserdata() {
+  return storageLifecycle.begin(&userDataStorage);
+}
+
+bool userdataHealthy() {
+  return userDataStorage.mounted();
+}
+
+void reportUserdata(const Result &) {
+  const UploadCapacity capacity = userDataStorage.uploadCapacity();
+  Serial.printf(
+      "userdata: capacity=%u, used=%u, available=%u, max_upload=%u\n",
+      static_cast<unsigned>(capacity.totalBytes),
+      static_cast<unsigned>(capacity.usedBytes),
+      static_cast<unsigned>(capacity.availableBytes),
+      static_cast<unsigned>(capacity.maxUploadBytes));
+}
+
+Result startConfig() {
+  const Result result = configService.begin();
+  if (!result.ok() || !configService.ready()) return result;
+#if ENABLE_CONFIG_STORE_SELF_TEST
+  DeviceConfig config = configService.snapshot();
+  if (!FirmwareSelfTest::runConfigStore(config)) {
+    return storageError("config store self-test failed");
+  }
+  return configService.commit(config);
+#else
+  return result;
+#endif
+}
+
+bool configHealthy() {
+  return configService.ready();
+}
+
+void reportConfig(const Result &) {
+  const DeviceConfig config = configService.snapshot();
+  Serial.printf(
+      "config: state=%s, recovery=%s, schema=%u, wifi_mode=%s, hostname=%s\n",
+      configStartupStateToString(configService.startupState()),
+      configRecoveryReasonToString(configService.recoveryReason()),
+      config.schemaVersion,
+      wifiModeToString(config.wifiMode),
+      config.hostname);
+}
+
+Result startWifi() {
+  Result result = wifiRadio.begin();
+  if (!result.ok()) return result;
+  result = wifiManager.begin(&wifiRadio, &wifiDriver, &monotonicClock);
+  if (!result.ok()) return result;
+
+  const DeviceConfig config = configService.snapshot();
+  WifiStatus status{};
+#if ENABLE_WIFI_MODE_SELF_TEST
+  return FirmwareSelfTest::runWifiModes(config, wifiManager, status)
+             ? okResult()
+             : networkError("Wi-Fi mode self-test failed");
+#else
+  return configService.ready()
+             ? wifiManager.apply(config, status)
+             : invalidInput("config unavailable");
+#endif
+}
+
+bool wifiSubsystemHealthy() {
+  return wifiHealthy(wifiManager.status());
+}
+
+void reportWifi(const Result &) {
+  printWifiStatus(wifiManager.status());
+}
+
+Result startAssets() {
+  return embeddedWebAssets.begin();
+}
+
+void reportAssets(const Result &) {
+  Serial.printf("assets: files=%u, payload=%u\n",
+                static_cast<unsigned>(embeddedWebAssets.count()),
+                static_cast<unsigned>(embeddedWebAssets.payloadBytes()));
+}
+
+Result startFlashLayout() {
+  return flashStorage.begin(
+      embeddedWebAssets.payloadBytes(), embeddedWebAssets.bundled());
+}
+
+void reportFlashLayout(const Result &) {
+  const FlashStorageSnapshot snapshot = flashStorage.snapshot();
+  Serial.printf(
+      "flash-layout: total=%u, app_capacity=%u, firmware_image=%u, "
+      "frontend=%u, app_available=%u\n",
+      static_cast<unsigned>(snapshot.totalBytes),
+      static_cast<unsigned>(snapshot.app.totalBytes),
+      static_cast<unsigned>(snapshot.app.imageBytes),
+      static_cast<unsigned>(snapshot.app.frontendBytes),
+      static_cast<unsigned>(snapshot.app.availableBytes));
+}
+
+Result startMdns() {
+  return mdnsService.begin(configService.snapshot(), wifiManager.status());
+}
+
+void reportMdns(const Result &) {
+  Serial.printf("mdns: host=%s.local\n",
+                mdnsService.running() ? mdnsService.hostName() : "disabled");
+}
+
+Result startCaptiveDns() {
+  return captiveDnsService.begin(wifiManager.status());
+}
+
+void reportCaptiveDns(const Result &) {
+  Serial.printf(
+      "captive-dns: ip=%s\n",
+      captiveDnsService.running()
+          ? captiveDnsService.captiveIp().toString().c_str()
+          : "disabled");
+}
+
+Result startAuth() {
+  return authService.begin(&configService);
+}
+
+Result startWifiScanner() {
+  return wifiRadio.ready()
+             ? wifiScanner.begin(&wifiRadio)
+             : networkError("Wi-Fi radio unavailable");
+}
+
+Result startRuntime() {
+  return runtimeActions.begin(
+      &configService, &wifiManager, &mdnsService, &captiveDnsService);
+}
+
+bool runtimeHealthy() {
+  return runtimeActions.ready();
+}
+
+Result startApiRouter() {
+  const ApiRouterDeps deps{
+      configService,
+      wifiManager,
+      wifiScanner,
+      embeddedWebAssets,
+      flashStorage,
+      userDataStorage,
+      storageLifecycle,
+      authService,
+      runtimeActions,
+  };
+  return apiRouter.begin(deps);
+}
+
+Result startHttp() {
+  return apiServer.begin(&wifiManager, &embeddedWebAssets, &apiRouter);
+}
+
+bool httpHealthy() {
+  return apiServer.started();
+}
+
+Result startConsole() {
+  return consoleShell.begin(
+      &configService, &wifiManager, &wifiScanner,
+      &flashStorage, &userDataStorage, &authService, &apiRouter);
+}
+
+void reportConsole(const Result &) {
+  Serial.println("console: type help");
+}
+
+enum SubsystemIndex : size_t {
+  kUserdataSubsystem,
+  kConfigSubsystem,
+  kWifiSubsystem,
+  kAssetsSubsystem,
+  kFlashLayoutSubsystem,
+  kMdnsSubsystem,
+  kCaptiveDnsSubsystem,
+  kAuthSubsystem,
+  kWifiScanSubsystem,
+  kRuntimeSubsystem,
+  kApiSubsystem,
+  kHttpSubsystem,
+  kConsoleSubsystem,
+  kSubsystemCount,
+};
+
+Subsystem subsystems[] = {
+    {"userdata", startUserdata, userdataHealthy, reportUserdata},
+    {"config", startConfig, configHealthy, reportConfig},
+    {"wifi", startWifi, wifiSubsystemHealthy, reportWifi},
+    {"assets", startAssets, nullptr, reportAssets},
+    {"flash_layout", startFlashLayout, nullptr, reportFlashLayout},
+    {"mdns_service", startMdns, nullptr, reportMdns},
+    {"captive_dns_service", startCaptiveDns, nullptr, reportCaptiveDns},
+    {"auth", startAuth},
+    {"wifi_scan", startWifiScanner},
+    {"runtime", startRuntime, runtimeHealthy},
+    {"api", startApiRouter},
+    {"http", startHttp, httpHealthy},
+    {"console", startConsole, nullptr, reportConsole},
+};
+
+static_assert(
+    sizeof(subsystems) / sizeof(subsystems[0]) == kSubsystemCount,
+    "subsystem index and registry must stay aligned");
 
 void printHeartbeatField(const char *name, const char *value) {
   Serial.print(", ");
@@ -100,21 +305,18 @@ void printHeartbeat() {
   Serial.print("alive tick=");
   Serial.print(tick++);
   printHeartbeatField("free_heap", ESP.getFreeHeap());
-  printHeartbeatField("config", readyLabel(configReady));
+  for (const Subsystem &subsystem : subsystems) {
+    printHeartbeatField(
+        subsystem.name,
+        readyLabel(subsystemHealthy(subsystem)));
+  }
   printHeartbeatField(
       "config_state",
       configStartupStateToString(configService.startupState()));
   printHeartbeatField(
       "config_recovery",
       configRecoveryReasonToString(configService.recoveryReason()));
-  printHeartbeatField("wifi", readyLabel(wifiHealthy(status)));
-  printHeartbeatField("http", readyLabel(apiServer.started()));
-  printHeartbeatField("auth", readyLabel(authReady));
-  printHeartbeatField("console", readyLabel(consoleReady));
   printHeartbeatField("captive_dns", captiveIp.c_str());
-  printHeartbeatField("assets", readyLabel(assetsReady));
-  printHeartbeatField("flash_layout", readyLabel(flashStorageReady));
-  printHeartbeatField("userdata", readyLabel(userDataReady));
   printHeartbeatField(
       "mdns",
       mdnsService.running() ? mdnsService.hostName() : "disabled");
@@ -142,138 +344,17 @@ void setup() {
   Serial.printf("Flash: %u MB, free heap: %u bytes\n",
                 ESP.getFlashChipSize() / (1024 * 1024), ESP.getFreeHeap());
 
-  const Result storageLifecycleResult = storageLifecycle.begin(&userDataStorage);
-  userDataReady = storageLifecycleResult.ok() && userDataStorage.mounted();
-  Serial.printf("storage-lifecycle: start: %s (%u)\n",
-                storageLifecycleResult.message,
-                static_cast<unsigned>(storageLifecycleResult.code));
-
-  const Result configResult = configService.begin();
-  configReady = configResult.ok() && configService.ready();
-  DeviceConfig config = configService.snapshot();
-  Serial.printf("config: start: %s (%u), state=%s, recovery=%s, schema=%u, wifi_mode=%s, hostname=%s\n",
-                configResult.message,
-                static_cast<unsigned>(configResult.code),
-                configStartupStateToString(configService.startupState()),
-                configRecoveryReasonToString(configService.recoveryReason()),
-                config.schemaVersion,
-                wifiModeToString(config.wifiMode),
-                config.hostname);
-
-  const Result radioResult = wifiRadio.begin();
-  const Result wifiManagerResult = radioResult.ok()
-                                       ? wifiManager.begin(
-                                             &wifiRadio, &wifiDriver, &monotonicClock)
-                                       : radioResult;
-  Serial.printf("wifi-radio: start: %s (%u)\n",
-                wifiManagerResult.message,
-                static_cast<unsigned>(wifiManagerResult.code));
-
-#if ENABLE_CONFIG_STORE_SELF_TEST
-  configReady = configReady && FirmwareSelfTest::runConfigStore(config);
-  if (configReady) configReady = configService.commit(config).ok();
-  Serial.printf("self-test config-store: %s\n", configReady ? "PASS" : "FAIL");
-#endif
-
-  WifiStatus wifiStatus{};
-#if ENABLE_WIFI_MODE_SELF_TEST
-  const bool wifiSelfTestPassed = FirmwareSelfTest::runWifiModes(config, wifiManager, wifiStatus);
-  Serial.printf("self-test wifi-modes: %s\n", wifiSelfTestPassed ? "PASS" : "FAIL");
-#else
-  const Result wifiResult = configReady
-                                ? wifiManager.apply(config, wifiStatus)
-                                : invalidInput("config unavailable");
-  Serial.printf("wifi: apply %s: %s (%u)\n",
-                wifiModeToString(config.wifiMode),
-                wifiResult.message,
-                static_cast<unsigned>(wifiResult.code));
-  printWifiStatus(wifiStatus);
-#endif
-
-  const Result assetsResult = embeddedWebAssets.begin();
-  assetsReady = assetsResult.ok();
-  Serial.printf("web-assets: start: %s (%u), files=%u, payload=%u\n",
-                assetsResult.message,
-                static_cast<unsigned>(assetsResult.code),
-                static_cast<unsigned>(embeddedWebAssets.count()),
-                static_cast<unsigned>(embeddedWebAssets.payloadBytes()));
-
-  const Result flashStorageResult = flashStorage.begin(
-      embeddedWebAssets.payloadBytes(), embeddedWebAssets.bundled());
-  flashStorageReady = flashStorageResult.ok();
-  const FlashStorageSnapshot flashSnapshot = flashStorage.snapshot();
-  Serial.printf("flash-layout: start: %s (%u), total=%u, app_capacity=%u, firmware_image=%u, frontend=%u, app_available=%u\n",
-                flashStorageResult.message,
-                static_cast<unsigned>(flashStorageResult.code),
-                static_cast<unsigned>(flashSnapshot.totalBytes),
-                static_cast<unsigned>(flashSnapshot.app.totalBytes),
-                static_cast<unsigned>(flashSnapshot.app.imageBytes),
-                static_cast<unsigned>(flashSnapshot.app.frontendBytes),
-                static_cast<unsigned>(flashSnapshot.app.availableBytes));
-
-  const UploadCapacity uploadCapacity = userDataStorage.uploadCapacity();
-  Serial.printf("userdata: mount: %s (%u), capacity=%u, used=%u, available=%u, max_upload=%u\n",
-                storageLifecycleResult.message,
-                static_cast<unsigned>(storageLifecycleResult.code),
-                static_cast<unsigned>(uploadCapacity.totalBytes),
-                static_cast<unsigned>(uploadCapacity.usedBytes),
-                static_cast<unsigned>(uploadCapacity.availableBytes),
-                static_cast<unsigned>(uploadCapacity.maxUploadBytes));
-
-  const Result mdnsResult = mdnsService.begin(config, wifiStatus);
-  Serial.printf("mdns: start: %s (%u), host=%s.local\n",
-                mdnsResult.message,
-                static_cast<unsigned>(mdnsResult.code),
-                mdnsService.running() ? mdnsService.hostName() : "disabled");
-
-  const Result captiveDnsResult = captiveDnsService.begin(wifiStatus);
-  Serial.printf("captive-dns: start: %s (%u), ip=%s\n",
-                captiveDnsResult.message,
-                static_cast<unsigned>(captiveDnsResult.code),
-                captiveDnsService.running() ? captiveDnsService.captiveIp().toString().c_str() : "disabled");
-
-  const Result authResult = authService.begin(&configService);
-  authReady = authResult.ok();
-  Serial.printf("auth: start: %s (%u)\n",
-                authResult.message, static_cast<unsigned>(authResult.code));
-
-  const Result scannerResult = radioResult.ok()
-                                   ? wifiScanner.begin(&wifiRadio)
-                                   : radioResult;
-  Serial.printf("wifi-scan: start: %s (%u)\n",
-                scannerResult.message, static_cast<unsigned>(scannerResult.code));
-
-  const Result runtimeResult = runtimeActions.begin(
-      &configService, &wifiManager, &mdnsService, &captiveDnsService);
-  runtimeReady = runtimeResult.ok();
-  Serial.printf("runtime: start: %s (%u)\n",
-                runtimeResult.message, static_cast<unsigned>(runtimeResult.code));
-
-  const ApiRouterDeps routerDeps{
-      configService,
-      wifiManager,
-      wifiScanner,
-      embeddedWebAssets,
-      flashStorage,
-      userDataStorage,
-      storageLifecycle,
-      authService,
-      runtimeActions,
-  };
-  const Result routerResult = apiRouter.begin(routerDeps);
-  Serial.printf("api: start: %s (%u)\n",
-                routerResult.message, static_cast<unsigned>(routerResult.code));
-
-  const Result httpResult = apiServer.begin(&wifiManager, &embeddedWebAssets, &apiRouter);
-  Serial.printf("http: start: %s (%u)\n",
-                httpResult.message, static_cast<unsigned>(httpResult.code));
-
-  const Result consoleResult = consoleShell.begin(
-      &configService, &wifiManager, &wifiScanner,
-      &flashStorage, &userDataStorage, &authService, &apiRouter);
-  consoleReady = consoleResult.ok();
-  Serial.printf("console: start: %s (%u), type help\n",
-                consoleResult.message, static_cast<unsigned>(consoleResult.code));
+  for (Subsystem &subsystem : subsystems) {
+    const Result result = startSubsystem(subsystem);
+    Serial.printf("%s: start: %s (%u), state=%s\n",
+                  subsystem.name,
+                  result.message,
+                  static_cast<unsigned>(result.code),
+                  readyLabel(subsystem.ready));
+    if (subsystem.report != nullptr) {
+      subsystem.report(result);
+    }
+  }
 }
 
 void loop() {
@@ -281,16 +362,21 @@ void loop() {
   digitalWrite(STATUS_LED_PIN, tick & 1U);
 #endif
 
-  if (runtimeReady) runtimeActions.poll();
+  if (subsystemHealthy(subsystems[kRuntimeSubsystem])) {
+    runtimeActions.poll();
+  }
 
   const DeviceConfig config = configService.snapshot();
-  if (configReady && wifiManager.poll(config)) {
+  if (subsystemHealthy(subsystems[kConfigSubsystem]) &&
+      wifiManager.poll(config)) {
     const WifiStatus status = wifiManager.status();
     mdnsService.restart(config, status);
     captiveDnsService.restart(status);
   }
   captiveDnsService.poll();
-  if (consoleReady) consoleShell.poll();
+  if (subsystemHealthy(subsystems[kConsoleSubsystem])) {
+    consoleShell.poll();
+  }
 
   const uint32_t now = millis();
   if (now - lastHeartbeatMs >= 1000U) {

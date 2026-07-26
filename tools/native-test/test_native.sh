@@ -112,6 +112,13 @@ g++ -std=c++17 -Wall -Wextra -Werror -pthread \
 "$build_dir/semaphore-guard-test"
 
 g++ -std=c++17 -Wall -Wextra -Werror \
+  -I"$project_dir/src" \
+  "$project_dir/tests/native/SubsystemRegistryTest.cpp" \
+  -o "$build_dir/subsystem-registry-test"
+
+"$build_dir/subsystem-registry-test"
+
+g++ -std=c++17 -Wall -Wextra -Werror \
   -I"$project_dir/tests/native/endpoint_stubs" \
   -I"$project_dir/tests/native/stubs" \
   -I"$arduinojson_include" \

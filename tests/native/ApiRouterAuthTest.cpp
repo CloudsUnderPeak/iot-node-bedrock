@@ -86,7 +86,22 @@ void testExactRouteAuthorizationMatrix() {
       {Api::Method::Post, "/api/system/reset/data", true, 200},
   };
 
-  for (const RouteExpectation &route : routes) {
+  const size_t expectedRouteCount = sizeof(routes) / sizeof(routes[0]);
+  expect(ApiRouter::routeCount() == expectedRouteCount,
+         "declarative route table must contain every expected exact route");
+
+  for (size_t index = 0; index < expectedRouteCount; ++index) {
+    const RouteExpectation &route = routes[index];
+    ApiRouter::RouteInfo info;
+    expect(ApiRouter::routeInfo(index, info),
+           "route metadata must be inspectable by authorization tests");
+    expect(info.method == route.method,
+           "route table method must match the authorization matrix");
+    expect(std::string(info.path) == route.path,
+           "route table path must match the authorization matrix");
+    expect(info.authRequired == route.protectedRoute,
+           "route table authorization must match the expected policy");
+
     RouterFixture fixture;
     Api::Response missing = fixture.router.dispatch(
         requestFor(route.method, route.path));
@@ -109,6 +124,10 @@ void testExactRouteAuthorizationMatrix() {
     expect(valid.statusCode == route.validStatus,
            "route must return its handler status for a valid token");
   }
+
+  ApiRouter::RouteInfo missingInfo;
+  expect(!ApiRouter::routeInfo(expectedRouteCount, missingInfo),
+         "route metadata lookup must reject an out-of-range index");
 }
 
 void testWebIdentityMatchesAcrossTransports() {
