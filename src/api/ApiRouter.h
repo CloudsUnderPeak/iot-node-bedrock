@@ -32,9 +32,18 @@ struct ApiRouterDeps {
 // Lists every REST/serial URL and delegates directly to the matching endpoint.
 class ApiRouter {
  public:
+  enum class HttpBinding : uint8_t {
+    NoBody,
+    JsonBody,
+    Query,
+    RawUpload,
+    RawDownload,
+  };
+
   struct RouteInfo {
     Api::Method method = Api::Method::Get;
     const char *path = "";
+    HttpBinding httpBinding = HttpBinding::NoBody;
     bool authRequired = true;
   };
 
@@ -88,6 +97,7 @@ class ApiRouter {
     Api::Method method;
     const char *path;
     RouteHandler handler;
+    HttpBinding httpBinding = HttpBinding::NoBody;
     RouteAccess access = RouteAccess::Protected;
   };
 

@@ -11,7 +11,8 @@ main = (project / "src/main.cpp").read_text()
 
 route_entries = re.findall(
     r'\{Api::Method::(Get|Post|Put|Delete),\s*"([^"]+)",\s*'
-    r'&ApiRouter::\w+(?:,\s*(RouteAccess::Public))?\s*\}',
+    r'&ApiRouter::\w+(?:,\s*HttpBinding::\w+)?'
+    r'(?:,\s*(RouteAccess::Public))?\s*\}',
     router,
 )
 router_routes = {

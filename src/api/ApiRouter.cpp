@@ -7,24 +7,37 @@
 #include <cstring>
 
 const ApiRouter::Route ApiRouter::kRoutes_[] = {
-    {Api::Method::Get, "/api/alive", &ApiRouter::handleAlive, RouteAccess::Public},
-    {Api::Method::Get, "/api/device", &ApiRouter::handleDevice, RouteAccess::Public},
-    {Api::Method::Get, "/api/web", &ApiRouter::handleWeb, RouteAccess::Public},
-    {Api::Method::Get, "/api/storage", &ApiRouter::handleStorage, RouteAccess::Public},
-    {Api::Method::Get, "/api/storage/files", &ApiRouter::handleFileList},
-    {Api::Method::Get, "/api/auth", &ApiRouter::handleAuthInfo, RouteAccess::Public},
-    {Api::Method::Post, "/api/auth/login", &ApiRouter::handleAuthLogin, RouteAccess::Public},
-    {Api::Method::Post, "/api/auth/verify", &ApiRouter::handleAuthVerify, RouteAccess::Public},
+    {Api::Method::Get, "/api/alive", &ApiRouter::handleAlive,
+     HttpBinding::NoBody, RouteAccess::Public},
+    {Api::Method::Get, "/api/device", &ApiRouter::handleDevice,
+     HttpBinding::NoBody, RouteAccess::Public},
+    {Api::Method::Get, "/api/web", &ApiRouter::handleWeb,
+     HttpBinding::NoBody, RouteAccess::Public},
+    {Api::Method::Get, "/api/storage", &ApiRouter::handleStorage,
+     HttpBinding::NoBody, RouteAccess::Public},
+    {Api::Method::Get, "/api/storage/files", &ApiRouter::handleFileList,
+     HttpBinding::Query},
+    {Api::Method::Get, "/api/auth", &ApiRouter::handleAuthInfo,
+     HttpBinding::NoBody, RouteAccess::Public},
+    {Api::Method::Post, "/api/auth/login", &ApiRouter::handleAuthLogin,
+     HttpBinding::JsonBody, RouteAccess::Public},
+    {Api::Method::Post, "/api/auth/verify", &ApiRouter::handleAuthVerify,
+     HttpBinding::JsonBody, RouteAccess::Public},
     {Api::Method::Get, "/api/auth/session", &ApiRouter::handleAuthSession},
     {Api::Method::Post, "/api/auth/logout", &ApiRouter::handleAuthLogout},
-    {Api::Method::Put, "/api/auth/password", &ApiRouter::handleAuthPassword},
-    {Api::Method::Get, "/api/wifi", &ApiRouter::handleWifiGet, RouteAccess::Public},
-    {Api::Method::Put, "/api/wifi", &ApiRouter::handleWifiUpdate},
+    {Api::Method::Put, "/api/auth/password", &ApiRouter::handleAuthPassword,
+     HttpBinding::JsonBody},
+    {Api::Method::Get, "/api/wifi", &ApiRouter::handleWifiGet,
+     HttpBinding::NoBody, RouteAccess::Public},
+    {Api::Method::Put, "/api/wifi", &ApiRouter::handleWifiUpdate,
+     HttpBinding::JsonBody},
     {Api::Method::Get, "/api/wifi/scan", &ApiRouter::handleWifiScan},
-    {Api::Method::Post, "/api/wifi/connect", &ApiRouter::handleWifiConnect},
+    {Api::Method::Post, "/api/wifi/connect", &ApiRouter::handleWifiConnect,
+     HttpBinding::JsonBody},
     {Api::Method::Get, "/api/wifi/connect", &ApiRouter::handleWifiConnectionStatus},
     {Api::Method::Post, "/api/wifi/reconnect", &ApiRouter::handleWifiReconnect},
-    {Api::Method::Put, "/api/system", &ApiRouter::handleSystemUpdate},
+    {Api::Method::Put, "/api/system", &ApiRouter::handleSystemUpdate,
+     HttpBinding::JsonBody},
     {Api::Method::Post, "/api/system/reset", &ApiRouter::handleSystemResetAll},
     {Api::Method::Post, "/api/system/reset/settings", &ApiRouter::handleSystemResetSettings},
     {Api::Method::Post, "/api/system/reset/data", &ApiRouter::handleSystemResetData},
@@ -92,6 +105,7 @@ bool ApiRouter::routeInfo(size_t index, RouteInfo &info) {
   const Route &route = kRoutes_[index];
   info.method = route.method;
   info.path = route.path;
+  info.httpBinding = route.httpBinding;
   info.authRequired = route.access == RouteAccess::Protected;
   return true;
 }

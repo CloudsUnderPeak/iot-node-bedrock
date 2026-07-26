@@ -45,6 +45,7 @@ struct RouterFixture {
 struct RouteExpectation {
   Api::Method method;
   const char *path;
+  ApiRouter::HttpBinding httpBinding;
   bool protectedRoute;
   int validStatus;
 };
@@ -63,27 +64,27 @@ Api::Request requestFor(Api::Method method,
 
 void testExactRouteAuthorizationMatrix() {
   const RouteExpectation routes[] = {
-      {Api::Method::Get, "/api/alive", false, 200},
-      {Api::Method::Get, "/api/device", false, 200},
-      {Api::Method::Get, "/api/web", false, 200},
-      {Api::Method::Get, "/api/storage", false, 200},
-      {Api::Method::Get, "/api/storage/files", true, 200},
-      {Api::Method::Get, "/api/auth", false, 200},
-      {Api::Method::Post, "/api/auth/login", false, 400},
-      {Api::Method::Post, "/api/auth/verify", false, 400},
-      {Api::Method::Get, "/api/auth/session", true, 200},
-      {Api::Method::Post, "/api/auth/logout", true, 200},
-      {Api::Method::Put, "/api/auth/password", true, 400},
-      {Api::Method::Get, "/api/wifi", false, 200},
-      {Api::Method::Put, "/api/wifi", true, 400},
-      {Api::Method::Get, "/api/wifi/scan", true, 200},
-      {Api::Method::Post, "/api/wifi/connect", true, 400},
-      {Api::Method::Get, "/api/wifi/connect", true, 200},
-      {Api::Method::Post, "/api/wifi/reconnect", true, 200},
-      {Api::Method::Put, "/api/system", true, 400},
-      {Api::Method::Post, "/api/system/reset", true, 200},
-      {Api::Method::Post, "/api/system/reset/settings", true, 200},
-      {Api::Method::Post, "/api/system/reset/data", true, 200},
+      {Api::Method::Get, "/api/alive", ApiRouter::HttpBinding::NoBody, false, 200},
+      {Api::Method::Get, "/api/device", ApiRouter::HttpBinding::NoBody, false, 200},
+      {Api::Method::Get, "/api/web", ApiRouter::HttpBinding::NoBody, false, 200},
+      {Api::Method::Get, "/api/storage", ApiRouter::HttpBinding::NoBody, false, 200},
+      {Api::Method::Get, "/api/storage/files", ApiRouter::HttpBinding::Query, true, 200},
+      {Api::Method::Get, "/api/auth", ApiRouter::HttpBinding::NoBody, false, 200},
+      {Api::Method::Post, "/api/auth/login", ApiRouter::HttpBinding::JsonBody, false, 400},
+      {Api::Method::Post, "/api/auth/verify", ApiRouter::HttpBinding::JsonBody, false, 400},
+      {Api::Method::Get, "/api/auth/session", ApiRouter::HttpBinding::NoBody, true, 200},
+      {Api::Method::Post, "/api/auth/logout", ApiRouter::HttpBinding::NoBody, true, 200},
+      {Api::Method::Put, "/api/auth/password", ApiRouter::HttpBinding::JsonBody, true, 400},
+      {Api::Method::Get, "/api/wifi", ApiRouter::HttpBinding::NoBody, false, 200},
+      {Api::Method::Put, "/api/wifi", ApiRouter::HttpBinding::JsonBody, true, 400},
+      {Api::Method::Get, "/api/wifi/scan", ApiRouter::HttpBinding::NoBody, true, 200},
+      {Api::Method::Post, "/api/wifi/connect", ApiRouter::HttpBinding::JsonBody, true, 400},
+      {Api::Method::Get, "/api/wifi/connect", ApiRouter::HttpBinding::NoBody, true, 200},
+      {Api::Method::Post, "/api/wifi/reconnect", ApiRouter::HttpBinding::NoBody, true, 200},
+      {Api::Method::Put, "/api/system", ApiRouter::HttpBinding::JsonBody, true, 400},
+      {Api::Method::Post, "/api/system/reset", ApiRouter::HttpBinding::NoBody, true, 200},
+      {Api::Method::Post, "/api/system/reset/settings", ApiRouter::HttpBinding::NoBody, true, 200},
+      {Api::Method::Post, "/api/system/reset/data", ApiRouter::HttpBinding::NoBody, true, 200},
   };
 
   const size_t expectedRouteCount = sizeof(routes) / sizeof(routes[0]);
@@ -99,6 +100,8 @@ void testExactRouteAuthorizationMatrix() {
            "route table method must match the authorization matrix");
     expect(std::string(info.path) == route.path,
            "route table path must match the authorization matrix");
+    expect(info.httpBinding == route.httpBinding,
+           "route table HTTP binding must match the adapter matrix");
     expect(info.authRequired == route.protectedRoute,
            "route table authorization must match the expected policy");
 
