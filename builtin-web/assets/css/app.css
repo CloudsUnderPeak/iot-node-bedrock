@@ -1076,7 +1076,7 @@ input.switch:checked::after {
   bottom: 14px;
   left: var(--sidebar-width);
   z-index: 5;
-  padding: 0 max(32px, calc((100% - var(--content-width)) / 2));
+  padding: 0 max(32px, calc((100% - var(--sidebar-width) - var(--content-width)) / 2));
 }
 .save-dock-inner {
   width: 100%;

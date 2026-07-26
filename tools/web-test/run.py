@@ -195,7 +195,14 @@ def extract_result(dom: str, label: str) -> None:
         raise WebTestError(f"{label}: {result or 'empty result'}")
 
 
-def run_page(browser: Path, profile: Path, label: str, url: str) -> None:
+def run_page(
+    browser: Path,
+    profile: Path,
+    label: str,
+    url: str,
+    window_size: tuple[int, int] = (1280, 900),
+) -> None:
+    window_width, window_height = window_size
     command = [
         str(browser),
         "--headless=new",
@@ -205,7 +212,7 @@ def run_page(browser: Path, profile: Path, label: str, url: str) -> None:
         "--disable-default-apps",
         "--disable-sync",
         "--no-first-run",
-        "--window-size=1280,900",
+        f"--window-size={window_width},{window_height}",
         f"--user-data-dir={browser_argument_path(profile, browser)}",
         "--virtual-time-budget=30000",
         "--dump-dom",
@@ -276,6 +283,7 @@ def main() -> int:
                 profile,
                 "Application lifecycle (file)",
                 file_url(harness) + "?mock=1",
+                window_size=(1680, 900),
             )
             run_http_application_test(browser, profile, http_harness)
     except (
