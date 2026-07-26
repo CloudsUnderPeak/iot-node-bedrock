@@ -18,9 +18,9 @@ Keep the tracked documentation aligned with the current product and implementati
 ## Route changes
 
 - Update `docs/SPEC_BEHAVIOR.md` for product positioning, firmware-visible behavior, Wi-Fi lifecycle, authentication, storage behavior, system behavior, security boundaries, and firmware product questions.
-- Update `docs/SPEC_FRONTEND_BEHAVIOR.md` for `data/` user flows, information architecture, page behavior, copy, responsive behavior, accessibility, preview experience, acceptance criteria, and frontend product questions.
-- Update `docs/SPEC_TECHNICAL.md` for firmware architecture, module responsibilities, state ownership, persistence, REST/serial dispatch, coding constraints, and embedded limitations outside `data/`.
-- Update `docs/SPEC_FRONTEND_TECHNICAL.md` for `data/` structure, frontend layers, state and routing, REST client boundaries, preview/mock behavior, web/demo outputs, deployment, and frontend verification requirements.
+- Update `docs/SPEC_FRONTEND_BEHAVIOR.md` for `builtin-web/` user flows, information architecture, page behavior, copy, responsive behavior, accessibility, preview experience, acceptance criteria, and frontend product questions.
+- Update `docs/SPEC_TECHNICAL.md` for firmware architecture, module responsibilities, state ownership, persistence, REST/serial dispatch, coding constraints, and embedded limitations outside `builtin-web/`.
+- Update `docs/SPEC_FRONTEND_TECHNICAL.md` for `builtin-web/` and `user-web/` structure, frontend layers, state and routing, REST client boundaries, preview/mock behavior, web outputs, deployment, and frontend verification requirements.
 - Update `docs/SPEC_API_REFERENCE.md` whenever the external REST or serial API contract changes, including methods, paths, authentication, payloads, responses, status codes, error codes, and transport support.
 - Update `docs/SPEC_CONSOLE_REFERENCE.md` for serial connection instructions, human commands, parser behavior, token usage, and console examples. Keep shared API payload and response details in `SPEC_API_REFERENCE.md`.
 - Update `docs/SPEC_INDEX.md` only when document roles, reading order, tracked-document policy, or the documentation map changes.
@@ -32,7 +32,7 @@ Apply every relevant route when a change crosses boundaries. Keep product behavi
 
 - Treat the current specifications as authoritative product decisions and reconcile them with the actual source change. Do not silently choose between conflicting code, requirements, and specifications when the intended result is unclear.
 - Document observable behavior in behavior specifications, exact integration contracts in reference documents, and implementation constraints in technical specifications.
-- Keep `data/` as the only frontend source of truth. Describe `build/web/` and `build/demo/` only as generated verification or publication outputs.
+- Keep `builtin-web/` as the built-in frontend source of truth. Treat `user-web/` as user-supplied input and describe `build/latest/web/` only as generated verification or publication output.
 - Keep `ApiRouter` business behavior separate from the `ApiServer` and `ConsoleShell` adapter descriptions.
 - Keep README files concise and newcomer-oriented. Preserve equivalent major sections, links, commands, project facts, and warnings while using natural language in each locale.
 - Record settled requirements and explicit open questions in the appropriate behavior specification. Put superseded plans and useful requirement-discussion history under ignored `tmp/`.

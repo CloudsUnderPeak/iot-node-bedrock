@@ -7,11 +7,12 @@
 struct EmbeddedWebAsset {
   const char *path = nullptr;
   const char *contentType = nullptr;
+  const char *contentEncoding = nullptr;
   const uint8_t *bytes = nullptr;
   size_t size = 0;
 };
 
-// Provides the processed gzip-only frontend compiled into the application image.
+// Provides raw or precompressed frontend assets compiled into the application image.
 class EmbeddedWebAssets {
  public:
   Result begin();

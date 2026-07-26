@@ -1,64 +1,60 @@
 # ESP32 release build
 
-`build_release.py` owns ESP32 image construction, manifest verification, and flashing. It consumes the already processed `build/web/` tree and writes only `build/esp-image/`; frontend source processing belongs to `tools/web-build/`.
-
-## Input and output
+`build_release.py` consumes an already verified production
+`build/latest/web/`, compiles its raw or gzip assets into `firmware.bin`, and
+creates a complete immutable snapshot.
 
 ```text
 build/
-├── web/                 Existing verified gzip-only embedded input
-├── esp-generated/       Generated C++ asset header used while compiling
-└── esp-image/
-    ├── bootloader.bin
-    ├── partitions.bin
-    ├── boot_app0.bin
-    ├── firmware.bin
-    └── manifest.json    Flash offsets, settings, sizes, and SHA-256 hashes
+├── latest/
+│   ├── web-manifest.json
+│   ├── web/
+│   ├── binary/
+│   │   ├── manifest.json
+│   │   ├── bootloader.bin
+│   │   ├── partitions.bin
+│   │   ├── boot_app0.bin
+│   │   └── firmware.bin
+│   └── firmware.img
+└── YYYYMMDD_HHMM/
+    └── ...same structure as latest...
 ```
 
-The build converts `build/web/` into a generated C++ byte table, compiles that table into `firmware.bin`, and records the frontend file count and gzip payload size in the manifest. There is no standalone frontend filesystem image. The manifest also records the separate `userdata` and `user_nvs` ranges, and verification rejects any release image that overlaps either range. Rebuilding the web output does not remove ESP32 images, but verification rejects an older manifest until matching ESP32 images are rebuilt.
+Timestamps use Asia/Taipei. Builds in the same minute receive `_02`, `_03`,
+and so on. `latest/` is a real, byte-identical copy rather than a symlink.
 
-## Usage
+`firmware.img` is a deterministic tar.gz file with a custom extension. Its
+USTAR root contains `manifest.json` and the four binary images in a fixed
+order, with deterministic member metadata. It does not contain a `binary/`
+directory, frontend filesystem image, user partition image, outer archive,
+flasher, README, signature, or padded factory image.
 
-Run from the project root:
+Persistent project compression is limited to gzip. Frontend precompression
+uses `.gz`, while firmware packaging uses gzip around a TAR container. Do not
+add ZIP, Brotli, zstd, xz, bzip2, or another outer compressed package.
+
+## Commands
 
 ```bash
-make build COMPONENT=esp
-make verify COMPONENT=esp
-make clean COMPONENT=esp
-```
-
-`make build COMPONENT=esp` first asks the separate web tool to verify existing `build/web/`, then builds a firmware image containing those assets. For an end-to-end build or verification, use:
-
-```bash
-make build
+make esp
 make verify
-```
-
-After confirming the board's current serial port, flash verified images already present under `build/esp-image/`:
-
-```bash
+make verify IMAGE=build/20260726_0428/firmware.img
 make flash PORT=/dev/ttyACM0
+make flash PORT=/dev/ttyACM0 IMAGE=build/20260726_0428/firmware.img
 ```
 
-To clean both generated outputs, rebuild web and ESP32 images, verify them, and flash in one command:
+`make esp` rejects demo web. Verification is workspace-coupled: the selected
+`firmware.img` must remain beside its `binary/`, `web/`, and
+`web-manifest.json`. It verifies image hashes and offsets, protected user
+partition ranges, web/firmware metadata, flat archive contents, and package
+bytes. Flashing then uses only the verified sibling binaries, never `.pio/`
+temporary images.
 
 ```bash
-make deploy PORT=/dev/ttyACM0
+make clean      # remove latest/transient output, preserve timestamp snapshots
+make clean all  # also remove all timestamp snapshots
 ```
 
-The deploy target validates that `PORT` was supplied before cleaning any output. It never guesses or reuses a historical serial port.
-
-The flash command does not rebuild or read images from `.pio/`. It verifies every image against `manifest.json`, then writes the discrete bootloader, partition, and bundled application images from `build/esp-image/`. There are deliberately no `userdata` or `user_nvs` images. Using the verified discrete offsets preserves system NVS, user settings, and user files, unlike flashing a padded factory image at offset zero.
-
-## Requirements and limitations
-
-- Python 3 and PlatformIO CLI are required.
-- The release image layout is currently verified only for `firebeetle2_esp32c6`.
-- `PORT` must be the currently confirmed serial device; stored historical ports are not accepted as proof.
-- `build/` is generated and ignored by Git.
-
-Standard-library unit tests cover partition parsing, image overlap and protected
-partition rejection, manifest schema/hash/corruption, path containment,
-supported environments, and deterministic tree hashes. They run through the
-canonical `tools/native-test/test_native.sh` entry.
+The root `VERSION` contains `0.8.0`; manifests use that same firmware/web
+version and display releases as `v0.8.0`. Local dirty builds are allowed and
+recorded. CI builds reject a dirty worktree.

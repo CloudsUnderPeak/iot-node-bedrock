@@ -1,6 +1,6 @@
 # Technical Specification
 
-本文件定義 `data/` 以外的 firmware 程式組織與工程約束。產品可觀察行為以 [SPEC_BEHAVIOR.md](SPEC_BEHAVIOR.md) 為準，對外 API contract 以 [SPEC_API_REFERENCE.md](SPEC_API_REFERENCE.md) 為準。
+本文件定義 `builtin-web/` 以外的 firmware 程式組織與工程約束。產品可觀察行為以 [SPEC_BEHAVIOR.md](SPEC_BEHAVIOR.md) 為準，對外 API contract 以 [SPEC_API_REFERENCE.md](SPEC_API_REFERENCE.md) 為準。
 
 ## 程式進入點與執行流程
 
@@ -79,7 +79,7 @@ Arduino loop <──────────────────────
 ## Storage resource
 
 - `/api/storage` 回傳 `flash`、`app`、`user`；endpoint 擁有對外 JSON shape。Flash snapshot 列出 bootloader／partition table 固定區域及實際 partition offset／size，app snapshot 使用 running partition 與 `ESP.getSketchSize()`，user capacity 來自同一次 filesystem snapshot。
-- `app0` 固定為 `0x10000`–`0x200000`，大小 1984 KiB。`build/web/` 的 gzip-only 前端由 release tool 產生 C++ byte table並編譯進 firmware；release 不建立獨立 frontend filesystem image。`app.capacity.firmware_image_bytes` 已包含 `frontend_payload_bytes`，`available_bytes` 是 app partition 尚可供整包 firmware build 使用的位元組數。
+- `app0` 固定為 `0x10000`–`0x200000`，大小 1984 KiB。`build/latest/web/` 的 raw 或 gzip 前端由 release tool 產生 C++ byte table並編譯進 firmware；release 不建立獨立 frontend filesystem image。`app.capacity.firmware_image_bytes` 已包含 `frontend_payload_bytes`，`available_bytes` 是 app partition 尚可供整包 firmware build 使用的位元組數。
 - `userdata` physical partition 固定為 `0x200000`–`0x3e8000`，大小 1952 KiB，使用 LittleFS-compatible `spiffs` subtype。對外 quota 從 raw total/free 各扣除 64 KiB reserve，再向下對齊 4 KiB allocation unit；`available_bytes` 與 `max_upload_bytes` 使用同一值，表示當下可接受的單一新檔 payload 上限。
 - `user_nvs` 固定為 `0x3e8000`–`0x3f0000`，大小 32 KiB。`ArduinoPreferencesBackend` 將 `PreferencesConfigStore` 的 `devcfg_a`、`devcfg_b`、`devcfg_meta` namespace 都明確指定此 partition；前端 20 KiB 預設 `nvs` 除 ESP32 系統與 PHY 資料外，另以 `storage_meta` namespace 保存本專案的三個 storage lifecycle key，reset API 不得 erase 該 partition。
 - `UserDataStorage` 是所有 user volume handle 的唯一 owner。Binary semaphore 形成 HTTP upload／download／list／delete 與 console `ls`／`stat` 共用的 non-blocking single-operation gate；busy 立即返回，不跨 callback 持有 mutex，也不允許第二個 writer 或 reader 同時打開 filesystem handle。
@@ -140,10 +140,16 @@ Critical section 內不得執行 NVS、JSON、Wi-Fi、Serial 或其他長操作�
 ## 測試、logging 與嵌入式限制
 
 - Native test 唯一入口為 `tools/native-test/test_native.sh`；目前測試 config／IPv4 validation、ConfigService 原子欄位群組更新與故障隔離、PreferencesConfigStore slot／marker fault injection、AuthService session lifecycle／concurrency、WifiManager driver/clock seam 與 timeout／IPv4／disconnect／subnet overlap／commit-finalize-rollback failure 狀態、Wi-Fi payload、response codec、HTTP JSON transport parsing、user filename／MIME／Range／cursor／inspection path、console config staging、ApiRouter exact/dynamic runtime authorization matrix、web preview/minifier/deterministic gzip、release partition/manifest/path/hash protection，以及 Router／HTTP route parity。Regex parity 只視為 route registration lint，不代表 HTTP adapter 或 filesystem integration coverage。
-- Firmware runtime 變更至少對既有 verified `build/web/` 執行 `make build COMPONENT=esp`；需同時重建 frontend 時執行預設 `make build`，使整包 app image 包含同一版本的前端。
-- `data/` 是 frontend source，`tools/web-build/` 依 target 獨立產生與驗證正式 embedded input `build/web/` 或靜態 demo `build/demo/`；`tools/release-build/` 只消費 `build/web/` 並管理 generated header 與 `build/esp-image/`。
-- Flash 必須先驗證 `build/esp-image/manifest.json`，並只使用該資料夾內的 discrete images；不得在 flash 時改用 `.pio/` 暫存 image。Manifest 必須包含 `userdata` offset／size／reserve，驗證器必須拒絕任何覆寫該範圍的 release image。
-- `make deploy PORT=<port>` 必須先確認呼叫者明確提供 port，再依序清除兩類 generated output、完整重建 web／ESP images、驗證並燒錄；缺少 port 時不得先清除或建置。
+- Firmware runtime 變更至少對既有 verified production `build/latest/web/` 執行 `make esp`；需同時重建 frontend 時執行 `make build`，使整包 app image 包含同一版本的前端。
+- `builtin-web/` 是專案預設 frontend source，`user-web/` 接受使用者 prebuilt static output；`tools/web-build/` 產生與驗證 `build/latest/web/`，`tools/release-build/` 只消費 production web 並管理 generated header、binary、manifest、`firmware.img` 與快照。
+- `VERSION` 保存純 `MAJOR.MINOR.PATCH`，目前為 `0.8.0`；顯示與 tag 使用 `v0.8.0`。Firmware 與 web manifest version 必須一致。本機 dirty build 允許且 manifest 記錄 `git_dirty: true`；official CI release 必須拒絕 dirty worktree。
+- 每次完整 firmware build 先在 private staging 完成編譯、hash、package 與驗證，再建立 Asia/Taipei `YYYYMMDD_HHMM` 快照；同分鐘碰撞依序使用 `_02`、`_03`。`build/latest/` 是內容相同的實體副本，不使用 symlink。
+- 完整 snapshot 固定含 root `web-manifest.json`、`web/`、`binary/` 與 `firmware.img`。`binary/` 含 `manifest.json`、`bootloader.bin`、`partitions.bin`、`boot_app0.bin`、`firmware.bin`；manifest 記錄 board/chip/flash/partition、image size/SHA-256、web selection/process/hash、version、Git commit/dirty。使用 user frontend 時另記錄 user source hash，builtin 不記錄 source hash。
+- 專案持久產物的壓縮技術統一限定為 gzip：frontend precompression 使用 `.gz`，`firmware.img` 使用 deterministic tar.gz；TAR 只負責收集多個具名檔案，不是另一種壓縮。不得再新增 ZIP archive、Brotli、zstd、xz、bzip2 或額外外層壓縮包。Esptool `-z` 只屬於燒錄期間的 transient transport optimization，不產生或改變持久 artifact，因此不計入 release 壓縮格式。
+- `firmware.img` 是使用自訂副檔名的 deterministic tar.gz。USTAR root 只能依序含 `manifest.json` 與四個 bin，所有 member 必須是 regular file、固定 mode／mtime／owner metadata；不得含 `binary/` 目錄、額外 outer archive、flasher、README、digital signature、`userdata` 或 `user_nvs` image。`build/latest/firmware.img` 與對應時間戳檔案必須 byte-identical。
+- `make web` 或 `make demo` 完成後以 web-only `build/latest/` 取代舊 latest，避免 binary 與 web 錯配；`make esp` 必須拒絕 demo target。`make clean` 移除 latest、transient與舊版 generated output但保留時間戳快照；只有 `make clean all` 移除時間戳。Bare `make all` 必須失敗，且不建立產物。
+- Flash 前必須驗證指定 snapshot 並只使用 sibling `binary/` discrete images，不得在 flash 時改用 `.pio/` 暫存 image。`make verify` 驗證 latest；`IMAGE=build/<timestamp>/firmware.img` 驗證／燒錄歷史 snapshot。把 `firmware.img` 單獨複製出去不符合 workspace-coupled full verification，必須連同 sibling web、web manifest 與 binary 保留。
+- `make deploy PORT=<port>` 必須先確認呼叫者明確提供 port，再依序清除 latest、依 `WEB`／`WEB_PROCESS` 完整重建、驗證並燒錄；缺少 port 時不得先清除或建置。
 - Flash/monitor 前必須重新確認 serial port；不得猜測 GPIO、USB、partition、flash 或 board-specific 設定。
 - Self-test 預設關閉；臨時 firmware hook 在整合前刪除。
 - Serial/API/log 不得輸出 admin password、Wi-Fi password、token、MAC 或其他本機識別資料到可重用文件。

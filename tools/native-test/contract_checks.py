@@ -95,6 +95,14 @@ embedded_assets = server[
 if 'response->addHeader("Cache-Control", "no-store")' not in embedded_assets or "max-age" in embedded_assets:
     print("Embedded frontend assets must not reuse stale CSS or JavaScript across firmware updates", file=sys.stderr)
     raise SystemExit(1)
+for required in (
+    "asset->contentEncoding != nullptr",
+    'response->addHeader("Content-Encoding", asset->contentEncoding)',
+    'response->addHeader("Vary", "Accept-Encoding")',
+):
+    if required not in embedded_assets:
+        print(f"Embedded raw/gzip response handling is missing: {required}", file=sys.stderr)
+        raise SystemExit(1)
 
 scheduler = (project / "src/modules/runtime/RuntimeActionScheduler.cpp").read_text()
 if "xQueue" in scheduler or "command queue is full" in scheduler:
@@ -149,46 +157,68 @@ if "DEMO_TOOL" in makefile:
     print("Makefile must not define a separate demo build tool", file=sys.stderr)
     raise SystemExit(1)
 for required in (
-    'choices=("web", "demo")',
-    "def build_demo()",
-    "def verify_demo()",
-    "def clean_demo()",
+    'choices=("production", "demo")',
+    'choices=("auto", "builtin", "user")',
+    'choices=("auto", "minify-gzip", "none")',
+    "def select_source(",
+    "def publish_latest(",
+    "user_web_sha256",
 ):
     if required not in web_tool:
-        print(f"Web build tool is missing demo target support: {required}", file=sys.stderr)
+        print(f"Web build tool is missing selected frontend support: {required}", file=sys.stderr)
         raise SystemExit(1)
-for forbidden in ("SOURCE_DATA", "PREVIEW_SCRIPT", "def build_web", "def verify_web"):
+for forbidden in ("BUILTIN_SOURCE", "USER_SOURCE", "PREVIEW_BLOCK", "def build_web"):
     if forbidden in release_tool:
         print(f"ESP release tool still owns frontend concern: {forbidden}", file=sys.stderr)
         raise SystemExit(1)
-for forbidden in ("IMAGE_OUTPUT", "esp-image", "platformio_core_dir", "def flash_release"):
+for forbidden in ("platformio_core_dir", "def flash_release", "create_firmware_package"):
     if forbidden in web_tool:
         print(f"Web build tool still owns ESP concern: {forbidden}", file=sys.stderr)
         raise SystemExit(1)
-for required in ("$(WEB_TOOL) build", "$(WEB_TOOL) verify", "$(RELEASE_TOOL) build"):
+for required in (
+    "\nbuild:",
+    "\nweb:",
+    "\ndemo:",
+    "\nesp:",
+    "\nverify-web:",
+    "$(WEB_TOOL) build",
+    "$(WEB_TOOL) verify",
+    "$(RELEASE_TOOL) build",
+):
     if required not in makefile:
         print(f"Makefile is missing split build orchestration: {required}", file=sys.stderr)
         raise SystemExit(1)
 for required in (
-    "$(WEB_TOOL) build --target demo",
-    "$(WEB_TOOL) verify --target demo",
-    "$(WEB_TOOL) clean --target demo",
+    '--target production --web "$(WEB)" --process "$(WEB_PROCESS)"',
+    "--target demo --web builtin",
+    "make clean all",
 ):
     if required not in makefile:
-        print(f"Makefile is missing merged demo orchestration: {required}", file=sys.stderr)
+        print(f"Makefile is missing direct frontend orchestration: {required}", file=sys.stderr)
         raise SystemExit(1)
+if "COMPONENT ?=" in makefile or "COMPONENT=" in makefile:
+    print("Makefile still exposes removed COMPONENT compatibility", file=sys.stderr)
+    raise SystemExit(1)
+if "COMPONENT was removed" not in makefile:
+    print("Makefile must reject removed COMPONENT calls instead of ignoring them", file=sys.stderr)
+    raise SystemExit(1)
 for required in (
-    "build: COMPONENT ?= release",
-    "verify: COMPONENT ?= release",
-    "clean: COMPONENT ?= all",
-    "Invalid COMPONENT",
+    "create_firmware_package(",
+    "publish_snapshot(",
+    "build/latest/web",
+    'PACKAGE_NAMES = ("manifest.json", *IMAGE_NAMES)',
+    "SNAPSHOT_PATTERN",
+    "gzip.GzipFile(",
+    "tarfile.USTAR_FORMAT",
 ):
-    if required not in makefile:
-        print(f"Makefile is missing parameterized component handling: {required}", file=sys.stderr)
+    if required not in release_tool:
+        print(f"Release builder is missing snapshot packaging: {required}", file=sys.stderr)
         raise SystemExit(1)
+if "zipfile" in release_tool or "ZIP_DEFLATED" in release_tool:
+    print("Release builder must use the gzip-only compression policy, not ZIP", file=sys.stderr)
+    raise SystemExit(1)
 for removed_target in (
     "build-web",
-    "verify-web",
     "build-demo",
     "verify-demo",
     "build-esp",
@@ -205,15 +235,20 @@ for removed_target in (
 deploy_start = makefile.index("\ndeploy:")
 deploy_end = makefile.index("\nflash:", deploy_start)
 deploy_recipe = makefile[deploy_start:deploy_end]
-for required in ('PORT is required', '$(MAKE) clean', '$(MAKE) build', '$(MAKE) flash PORT="$(PORT)"'):
+for required in (
+    "PORT is required",
+    "$(MAKE) --no-print-directory clean",
+    "$(MAKE) --no-print-directory build",
+    '$(MAKE) --no-print-directory flash PORT="$(PORT)"',
+):
     if required not in deploy_recipe:
         print(f"Deploy target is missing required step: {required}", file=sys.stderr)
         raise SystemExit(1)
-if not deploy_recipe.index('PORT is required') < deploy_recipe.index('$(MAKE) clean') < deploy_recipe.index('$(MAKE) build') < deploy_recipe.index('$(MAKE) flash'):
+if not deploy_recipe.index("PORT is required") < deploy_recipe.index(" clean") < deploy_recipe.index(" build") < deploy_recipe.index(" flash"):
     print("Deploy target must validate PORT before clean, build, and flash", file=sys.stderr)
     raise SystemExit(1)
 
-network_view = (project / "data/assets/js/pages/network.js").read_text()
+network_view = (project / "builtin-web/assets/js/pages/network.js").read_text()
 for state in ("connecting", "connected", "starting", "active", "failed", "disabled"):
     if f"'{state}'" not in network_view:
         print(f"Network view is missing runtime state {state}", file=sys.stderr)
@@ -222,7 +257,7 @@ if "sta.state === 'connected'" not in network_view or "ap.state === 'active'" no
     print("Active interface count must use terminal runtime states", file=sys.stderr)
     raise SystemExit(1)
 
-auth_module = (project / "data/assets/js/modules/auth.js").read_text()
+auth_module = (project / "builtin-web/assets/js/modules/auth.js").read_text()
 login_handler = auth_module[auth_module.index("async function login(") : auth_module.index("async function changePassword")]
 if "error.code === 'unauthorized'" not in auth_module or "t('invalidAdminPassword')" not in auth_module:
     print("Login unauthorized errors must use the localized credential message", file=sys.stderr)
@@ -245,12 +280,12 @@ for forbidden_password in ("Admin 123", r"Admin\123", 'Admin"123', "Admin/123", 
         print(f"Admin password allowlist accepts forbidden input: {forbidden_password}", file=sys.stderr)
         raise SystemExit(1)
 
-settings_page = (project / "data/assets/js/pages/settings.js").read_text()
+settings_page = (project / "builtin-web/assets/js/pages/settings.js").read_text()
 if "pattern: ADMIN_PATTERN" not in settings_page or settings_page.count("adminPasswordField(") != 3:
     print("Both admin password inputs must use the HTML allowlist", file=sys.stderr)
     raise SystemExit(1)
 
-dom_helpers = (project / "data/assets/js/core/dom.js").read_text()
+dom_helpers = (project / "builtin-web/assets/js/core/dom.js").read_text()
 for required in (
     "function setTransientNotice(",
     "window.clearTimeout(globalNoticeTimer)",
@@ -260,7 +295,7 @@ for required in (
         print(f"Global transient notice protection is missing: {required}", file=sys.stderr)
         raise SystemExit(1)
 
-hardware_page = (project / "data/assets/js/pages/hardware.js").read_text()
+hardware_page = (project / "builtin-web/assets/js/pages/hardware.js").read_text()
 for required in (
     "state.storage.app",
     "firmware_image_bytes",
@@ -287,7 +322,7 @@ for disclaimer in ("systemStorageDescription", "not an upload quota", "不代表
         print(f"Hardware storage view must not show a capacity disclaimer: {disclaimer}", file=sys.stderr)
         raise SystemExit(1)
 
-wifi_module = (project / "data/assets/js/modules/wifi/controller.js").read_text()
+wifi_module = (project / "builtin-web/assets/js/modules/wifi/controller.js").read_text()
 scan_handler = wifi_module[wifi_module.index("async function scanWifi") : wifi_module.index("function selectScannedNetwork")]
 if "setTransientNotice(t('scanComplete'))" not in scan_handler:
     print("Successful Wi-Fi scan notice must auto-dismiss", file=sys.stderr)
@@ -299,7 +334,7 @@ if "setTransientNotice(t('wifiConnectionReady'))" not in wifi_module or "setNoti
     print("Wi-Fi connection success/error notices have incorrect behavior", file=sys.stderr)
     raise SystemExit(1)
 
-wifi_resources = (project / "data/assets/js/core/api/resources.js").read_text()
+wifi_resources = (project / "builtin-web/assets/js/core/api/resources.js").read_text()
 if "update: (body) => api('/api/wifi', { method: 'PUT', body })" not in wifi_resources:
     print("Frontend Wi-Fi update resource is missing", file=sys.stderr)
     raise SystemExit(1)
@@ -315,7 +350,7 @@ if "/api/wifi/test" in wifi_resources or "commitTest" in wifi_resources:
     print("Frontend must not expose Wi-Fi test/commit resources", file=sys.stderr)
     raise SystemExit(1)
 
-mock_api = (project / "data/assets/js/preview/mockApi.js").read_text()
+mock_api = (project / "builtin-web/assets/js/preview/mockApi.js").read_text()
 for required in (
     "frontend_bundled: true",
     "firmware_image_bytes: 1257440",
@@ -347,7 +382,7 @@ if "spiffs,   data, spiffs" in partition_table:
 platformio = (project / "platformio.ini").read_text()
 for required in (
     "board_build.partitions = partitions.csv",
-    "-I build/esp-generated",
+    "-I build/.work/esp-generated",
 ):
     if required not in platformio:
         print(f"PlatformIO storage layout is missing: {required}", file=sys.stderr)
@@ -425,17 +460,17 @@ if "code: 'wifi_scan_busy', retry_after_seconds: 1" not in mock_api:
     print("Preview scan must mirror the retryable persisted STA connecting response", file=sys.stderr)
     raise SystemExit(1)
 
-system_module = (project / "data/assets/js/modules/system.js").read_text()
+system_module = (project / "builtin-web/assets/js/modules/system.js").read_text()
 if "setTransientNotice(t('systemSaved'))" not in system_module or "setNotice(t('restarting'))" not in system_module:
     print("System success and restart notices have incorrect dismissal behavior", file=sys.stderr)
     raise SystemExit(1)
 
-main_entry = (project / "data/assets/js/main.js").read_text()
+main_entry = (project / "builtin-web/assets/js/main.js").read_text()
 if "setTransientNotice(t('ready'))" not in main_entry or "refreshNoticeTimer" in main_entry:
     print("Refresh completion must use the shared transient notice helper", file=sys.stderr)
     raise SystemExit(1)
 
-zh_messages = (project / "data/assets/js/i18n/zh-Hant.js").read_text()
+zh_messages = (project / "builtin-web/assets/js/i18n/zh-Hant.js").read_text()
 if "invalidAdminPassword: '管理員密碼不正確，請再試一次。'" not in zh_messages:
     print("Traditional Chinese login credential translation is missing", file=sys.stderr)
     raise SystemExit(1)

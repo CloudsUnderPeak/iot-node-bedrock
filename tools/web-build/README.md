@@ -1,38 +1,60 @@
-# Web build
+# Frontend build
 
-`build_web.py` owns all frontend source processing and verification. The source HTML, CSS, and preview adapter are directly browser-readable; the tool validates them and writes one selected output:
+`build_web.py` is the only frontend output tool. It selects either the tracked
+`builtin-web/` console or a complete user-supplied static site under ignored
+`user-web/`, validates it, and atomically replaces:
 
-- `build/web/`: excludes preview, minifies assets, creates deterministic gzip-only firmware-embedded input, reports output sizes, and verifies references.
-- `build/demo/`: retains preview flags and the mock API adapter as ordinary static files for `file://`, local HTTP hosting, and GitHub Pages.
-
-`data/index.html` is a minimal bootstrap that can be opened directly with `file://`; ordered local scripts mount the app shell and current page, and the preview adapter is enabled by default. The HTML, CSS, page modules, and `assets/js/preview/mockApi.js` are direct source files with no include layer. The web target removes the marked preview block and preview assets; the demo target copies the source as an independently publishable preview.
-
-The two targets are independent outputs. This tool never builds, verifies, removes, or flashes ESP32 images.
-
-Run from the project root:
-
-```bash
-make build COMPONENT=web
-make verify COMPONENT=web
-make clean COMPONENT=web
+```text
+build/latest/
+├── web-manifest.json
+└── web/
 ```
 
-Use the same commands with `COMPONENT=demo` for the static demo:
+Because this is a web-only latest state, any older `binary/` and
+`firmware.img` are removed. Run `make esp` afterward to create a matching full
+snapshot.
+
+## Source selection
+
+- `WEB=auto` (default): use user web when `user-web/index.html` or
+  `index.html.gz` exists; otherwise use builtin web.
+- `WEB=builtin`: require and use `builtin-web/`.
+- `WEB=user`: require and use `user-web/`.
+
+A nonempty `user-web/` without an index is an error. Raw and `.gz` files that
+map to the same logical URL are also rejected. User web may reference external
+resources; local references must exist. The tool does not run npm, Vite,
+React, or another application build.
+
+## Processing
+
+- `WEB_PROCESS=auto` (default): builtin uses `minify-gzip`; user uses `none`.
+- `WEB_PROCESS=minify-gzip`: minify raw HTML/CSS/JavaScript and
+  deterministically gzip every file.
+- `WEB_PROCESS=none`: preserve raw or precompressed input.
+
+Precompressed input cannot be passed to `minify-gzip`. Production builtin
+output always removes the marked preview block and preview directory,
+regardless of processing mode.
+
+## Commands
 
 ```bash
-make build COMPONENT=demo
-make verify COMPONENT=demo
-make clean COMPONENT=demo
+make web
+make web WEB=builtin
+make web WEB=user
+make web WEB=user WEB_PROCESS=minify-gzip
+make verify-web
 ```
 
-The underlying tool selects the output with `--target web|demo`; normal project usage should go through Make.
-
-After changing the web output, an existing ESP manifest may no longer match it. Run `make build COMPONENT=esp` to create a matching bundled firmware image and manifest before flashing.
-
-Standard-library unit tests cover preview stripping/leakage, minifier literal
-boundaries, and deterministic gzip output. They run through the canonical
-`tools/native-test/test_native.sh` entry and can also be run directly:
+The demo always uses builtin web and retains the mock adapter. Its normal
+default remains minify plus gzip; use unprocessed output for ordinary static
+hosting:
 
 ```bash
-python3 -m unittest discover -s tests/tools -p 'test_*.py' -v
+make demo WEB_PROCESS=none
+python3 -m http.server 8000 --directory build/latest/web
 ```
+
+GitHub Pages uses that same unprocessed demo command and publishes only
+`build/latest/web/`.

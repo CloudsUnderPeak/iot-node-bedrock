@@ -18,7 +18,7 @@ from urllib.parse import quote
 
 
 ROOT = Path(__file__).resolve().parents[2]
-DATA_INDEX = ROOT / "data/index.html"
+BUILTIN_INDEX = ROOT / "builtin-web/index.html"
 TEST_ROOT = ROOT / "tests/web"
 OUTPUT_ROOT = ROOT / "tmp/web-tests"
 BROWSER_ENVIRONMENT = "DEVICE_CONSOLE_BROWSER"
@@ -84,14 +84,14 @@ def find_browser(explicit: str | None) -> Path:
 
 
 def build_application_harness() -> Path:
-    source = DATA_INDEX.read_text(encoding="utf-8")
+    source = BUILTIN_INDEX.read_text(encoding="utf-8")
     if source.count("</head>") != 1 or source.count("</body>") != 1:
-        raise WebTestError("data/index.html has an unsupported document shape")
+        raise WebTestError("builtin-web/index.html has an unsupported document shape")
     source = re.sub(
         r'(?P<prefix>\b(?:src|href)=")(?P<path>assets/[^"]+)',
         lambda match: (
             match.group("prefix")
-            + file_url(DATA_INDEX.parent / match.group("path"))
+            + file_url(BUILTIN_INDEX.parent / match.group("path"))
         ),
         source,
     )
@@ -125,12 +125,12 @@ def build_application_harness() -> Path:
 
 
 def build_http_application_harness() -> Path:
-    source = DATA_INDEX.read_text(encoding="utf-8")
+    source = BUILTIN_INDEX.read_text(encoding="utf-8")
     if source.count("</head>") != 1 or source.count("</body>") != 1:
-        raise WebTestError("data/index.html has an unsupported document shape")
+        raise WebTestError("builtin-web/index.html has an unsupported document shape")
     source = re.sub(
         r'(?P<prefix>\b(?:src|href)=")(?P<path>assets/[^"]+)',
-        lambda match: match.group("prefix") + "/data/" + match.group("path"),
+        lambda match: match.group("prefix") + "/builtin-web/" + match.group("path"),
         source,
     )
     diagnostics = (

@@ -1,34 +1,61 @@
 #!/usr/bin/env python3
-"""Build, verify, and flash deterministic ESP32 release images."""
+"""Build, snapshot, verify, package, and flash ESP32 release images."""
 
 from __future__ import annotations
 
 import argparse
 import configparser
+import gzip
 import hashlib
+import io
 import json
+import os
+import re
 import shlex
 import shutil
 import subprocess
 import sys
+import tarfile
+import tempfile
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 
 ROOT = Path(__file__).resolve().parents[2]
 BUILD_ROOT = ROOT / "build"
-WEB_OUTPUT = BUILD_ROOT / "web"
-IMAGE_OUTPUT = BUILD_ROOT / "esp-image"
-GENERATED_OUTPUT = BUILD_ROOT / "esp-generated"
+LATEST_ROOT = BUILD_ROOT / "latest"
+WEB_OUTPUT = LATEST_ROOT / "web"
+WEB_MANIFEST_PATH = LATEST_ROOT / "web-manifest.json"
+WORK_ROOT = BUILD_ROOT / ".work"
+GENERATED_OUTPUT = WORK_ROOT / "esp-generated"
 EMBEDDED_WEB_HEADER = GENERATED_OUTPUT / "EmbeddedWebAssets.generated.h"
-MANIFEST_PATH = IMAGE_OUTPUT / "manifest.json"
 PLATFORMIO_CONFIG = ROOT / "platformio.ini"
+VERSION_PATH = ROOT / "VERSION"
 SUPPORTED_ENVIRONMENT = "firebeetle2_esp32c6"
+SUPPORTED_BOARD = "dfrobot_firebeetle2_esp32c6"
+SUPPORTED_CHIP = "esp32c6"
+SUPPORTED_UPLOAD_BAUD = 460800
+SUPPORTED_FLASH_MODE = "dio"
+SUPPORTED_FLASH_FREQUENCY = "80m"
+SUPPORTED_FLASH_SIZE = "detect"
+MANIFEST_SCHEMA = 5
+PRODUCT = "iot-node-bedrock"
 APP_OFFSET = 0x10000
 APP_SIZE = 0x1F0000
 USER_DATA_OFFSET = 0x200000
 USER_DATA_SIZE = 0x1E8000
 USER_NVS_OFFSET = 0x3E8000
 USER_NVS_SIZE = 0x8000
+IMAGE_NAMES = (
+    "bootloader.bin",
+    "partitions.bin",
+    "boot_app0.bin",
+    "firmware.bin",
+)
+PACKAGE_NAMES = ("manifest.json", *IMAGE_NAMES)
+SNAPSHOT_PATTERN = re.compile(r"^\d{8}_\d{4}(?:_\d{2})?$")
+TAIPEI = ZoneInfo("Asia/Taipei")
 
 
 class ReleaseError(RuntimeError):
@@ -37,37 +64,63 @@ class ReleaseError(RuntimeError):
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Build or flash ESP32 release images under build/esp-image/."
+        description="Build, verify, or flash firmware snapshots under build/."
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     build_parser = subparsers.add_parser(
-        "build", help="Build ESP32 images from existing processed build/web input."
+        "build",
+        help="Build firmware from existing production build/latest/web.",
     )
     add_pio_options(build_parser)
 
-    subparsers.add_parser("verify", help="Verify existing ESP32 images and hashes.")
-    subparsers.add_parser(
-        "clean", help="Remove build/esp-image and generated embedded assets."
+    verify_parser = subparsers.add_parser(
+        "verify",
+        help="Verify a complete latest or historical snapshot.",
+    )
+    verify_parser.add_argument(
+        "--image",
+        help="firmware.img to verify (default: build/latest/firmware.img).",
+    )
+
+    clean_parser = subparsers.add_parser(
+        "clean",
+        help="Remove latest/transient outputs; preserve timestamp snapshots.",
+    )
+    clean_parser.add_argument(
+        "--all",
+        action="store_true",
+        help="Also remove all timestamp snapshots.",
     )
 
     flash_parser = subparsers.add_parser(
-        "flash", help="Flash only verified artifacts from build/esp-image."
+        "flash",
+        help="Flash discrete binaries belonging to a verified firmware.img.",
     )
     flash_parser.add_argument("--pio", default="pio", help="PlatformIO command.")
     flash_parser.add_argument("--port", required=True, help="Confirmed serial port.")
+    flash_parser.add_argument(
+        "--image",
+        help="firmware.img to flash (default: build/latest/firmware.img).",
+    )
 
     args = parser.parse_args()
     try:
         if args.command == "build":
             build_release(args.pio, args.environment)
         elif args.command == "verify":
-            verify_release()
+            verify_release(args.image)
         elif args.command == "clean":
-            clean_images()
+            clean_outputs(args.all)
         elif args.command == "flash":
-            flash_release(args.pio, args.port)
-    except (ReleaseError, OSError, subprocess.CalledProcessError) as error:
+            flash_release(args.pio, args.port, args.image)
+    except (
+        ReleaseError,
+        OSError,
+        subprocess.CalledProcessError,
+        json.JSONDecodeError,
+        tarfile.TarError,
+    ) as error:
         print(f"release-build: {error}", file=sys.stderr)
         return 1
     return 0
@@ -82,51 +135,81 @@ def add_pio_options(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def build_release(pio: str, environment: str) -> None:
+def build_release(pio: str, environment: str) -> Path:
     require_supported_environment(environment)
-    require_web_input()
-    clean_images()
-    generate_embedded_web_header()
-    run_command([*pio_command(pio), "run", "-e", environment])
-    collect_images(pio, environment)
-    verify_release()
-    print(f"ESP image output: {display_path(IMAGE_OUTPUT)}")
+    web_manifest = require_web_input()
+    dirty = git_dirty()
+    if os.environ.get("CI") and dirty:
+        raise ReleaseError("official CI builds require a clean Git worktree")
 
+    clean_work()
+    stage = Path(tempfile.mkdtemp(prefix=".release-stage-", dir=BUILD_ROOT))
+    try:
+        generate_embedded_web_header()
+        run_command([*pio_command(pio), "run", "-e", environment])
 
-def clean_images() -> None:
-    if IMAGE_OUTPUT.exists():
-        shutil.rmtree(IMAGE_OUTPUT)
-    if GENERATED_OUTPUT.exists():
-        shutil.rmtree(GENERATED_OUTPUT)
-
-
-def require_web_input() -> None:
-    if not (WEB_OUTPUT / "index.html.gz").is_file():
-        raise ReleaseError(
-            "processed web input is missing; run tools/web-build/build_web.py build"
+        shutil.copytree(WEB_OUTPUT, stage / "web", copy_function=shutil.copy2)
+        shutil.copy2(WEB_MANIFEST_PATH, stage / "web-manifest.json")
+        build_id = next_build_id()
+        collect_images(
+            pio,
+            environment,
+            stage / "binary",
+            web_manifest,
+            build_id,
+            dirty,
         )
+        create_firmware_package(stage / "binary", stage / "firmware.img")
+        verify_snapshot(stage, stage / "firmware.img")
+        timestamp_root = publish_snapshot(stage, build_id)
+    except Exception:
+        if stage.exists():
+            shutil.rmtree(stage)
+        raise
+    finally:
+        clean_work()
+
+    print(f"Timestamp snapshot: {display_path(timestamp_root)}")
+    print(f"Latest snapshot: {display_path(LATEST_ROOT)}")
+    print(f"Firmware package: {display_path(LATEST_ROOT / 'firmware.img')}")
+    return timestamp_root
+
+
+def require_web_input() -> dict:
+    if not WEB_OUTPUT.is_dir() or not WEB_MANIFEST_PATH.is_file():
+        raise ReleaseError(
+            "processed web input is missing; run make web before make esp"
+        )
+    try:
+        manifest = json.loads(WEB_MANIFEST_PATH.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as error:
+        raise ReleaseError("web-manifest.json contains invalid JSON") from error
+    if manifest.get("schema") != 1:
+        raise ReleaseError("unsupported web manifest schema")
+    if manifest.get("target") != "production":
+        raise ReleaseError("make esp requires production web; demo cannot be embedded")
+    if manifest.get("web_sha256") != tree_sha256(WEB_OUTPUT):
+        raise ReleaseError("build/latest/web no longer matches web-manifest.json")
+    if not has_logical_index(WEB_OUTPUT):
+        raise ReleaseError("build/latest/web has no logical index.html")
+    return manifest
 
 
 def generate_embedded_web_header() -> None:
-    assets = sorted(path for path in WEB_OUTPUT.rglob("*") if path.is_file())
-    if not assets or any(path.suffix != ".gz" for path in assets):
-        raise ReleaseError("processed web input must contain only gzip files")
-
+    records = embedded_web_records(WEB_OUTPUT)
     lines = [
         "#pragma once",
         "",
-        "// Generated from build/web by tools/release-build/build_release.py.",
+        "// Generated from build/latest/web by tools/release-build/build_release.py.",
         "// Do not edit this file directly.",
         "namespace EmbeddedWebGenerated {",
     ]
-    records: list[tuple[str, str, str, int]] = []
     payload_bytes = 0
-    for index, path in enumerate(assets):
-        relative = path.relative_to(WEB_OUTPUT).as_posix()
-        request_path = "/" + relative.removesuffix(".gz")
-        content_type = web_content_type(request_path)
+    for index, record in enumerate(records):
         symbol = f"kAssetBytes{index}"
-        content = path.read_bytes()
+        content = record["path"].read_bytes()
+        record["symbol"] = symbol
+        record["size"] = len(content)
         payload_bytes += len(content)
         lines.extend(
             [
@@ -136,12 +219,14 @@ def generate_embedded_web_header() -> None:
                 "};",
             ]
         )
-        records.append((request_path, content_type, symbol, len(content)))
 
     lines.extend(["", "const EmbeddedWebAsset kAssets[] = {"])
-    for request_path, content_type, symbol, size in records:
+    for record in records:
         lines.append(
-            f'    {{"{request_path}", "{content_type}", {symbol}, {size}}},'
+            "    "
+            f'{{"{record["request_path"]}", "{record["content_type"]}", '
+            f'"{record["content_encoding"]}", {record["symbol"]}, '
+            f'{record["size"]}}},'
         )
     lines.extend(
         [
@@ -157,9 +242,40 @@ def generate_embedded_web_header() -> None:
         output.write("\n".join(lines))
 
 
+def embedded_web_records(root: Path) -> list[dict]:
+    records: list[dict] = []
+    logical_paths: set[str] = set()
+    for path in sorted(item for item in root.rglob("*") if item.is_file()):
+        relative = path.relative_to(root).as_posix()
+        compressed = relative.endswith(".gz")
+        logical = relative.removesuffix(".gz") if compressed else relative
+        if logical in logical_paths:
+            raise ReleaseError(f"web input has raw/gzip collision for {logical}")
+        if compressed:
+            try:
+                gzip.decompress(path.read_bytes())
+            except (EOFError, OSError) as error:
+                raise ReleaseError(f"web input has invalid gzip file: {relative}") from error
+        logical_paths.add(logical)
+        request_path = "/" + logical
+        records.append(
+            {
+                "path": path,
+                "request_path": request_path,
+                "content_type": web_content_type(request_path),
+                "content_encoding": "gzip" if compressed else "",
+            }
+        )
+    if "index.html" not in logical_paths:
+        raise ReleaseError("web input has no logical index.html")
+    return records
+
+
 def cpp_byte_lines(content: bytes) -> list[str]:
     return [
-        "    " + ", ".join(f"0x{byte:02x}" for byte in content[index:index + 16]) + ","
+        "    "
+        + ", ".join(f"0x{byte:02x}" for byte in content[index : index + 16])
+        + ","
         for index in range(0, len(content), 16)
     ]
 
@@ -170,17 +286,43 @@ def web_content_type(path: str) -> str:
         ".html": "text/html; charset=utf-8",
         ".css": "text/css; charset=utf-8",
         ".js": "application/javascript; charset=utf-8",
+        ".mjs": "application/javascript; charset=utf-8",
         ".json": "application/json; charset=utf-8",
+        ".map": "application/json; charset=utf-8",
+        ".txt": "text/plain; charset=utf-8",
+        ".xml": "application/xml; charset=utf-8",
         ".svg": "image/svg+xml",
         ".ico": "image/x-icon",
         ".png": "image/png",
         ".jpg": "image/jpeg",
         ".jpeg": "image/jpeg",
+        ".gif": "image/gif",
         ".webp": "image/webp",
+        ".avif": "image/avif",
+        ".bmp": "image/bmp",
+        ".woff": "font/woff",
+        ".woff2": "font/woff2",
+        ".ttf": "font/ttf",
+        ".otf": "font/otf",
+        ".eot": "application/vnd.ms-fontobject",
+        ".wasm": "application/wasm",
+        ".mp3": "audio/mpeg",
+        ".ogg": "audio/ogg",
+        ".wav": "audio/wav",
+        ".mp4": "video/mp4",
+        ".webm": "video/webm",
+        ".pdf": "application/pdf",
     }.get(suffix, "application/octet-stream")
 
 
-def collect_images(pio: str, environment: str) -> None:
+def collect_images(
+    pio: str,
+    environment: str,
+    binary_output: Path,
+    web_manifest: dict,
+    build_id: str,
+    dirty: bool,
+) -> dict:
     core_dir = platformio_core_dir(pio)
     framework_dir = core_dir / "packages/framework-arduinoespressif32"
     pio_build_dir = ROOT / ".pio/build" / environment
@@ -190,19 +332,11 @@ def collect_images(pio: str, environment: str) -> None:
     app_partition = find_partition(partitions, subtype="ota_0")
     user_data_partition = find_named_partition(partitions, "userdata")
     user_nvs_partition = find_named_partition(partitions, "user_nvs")
-    if (app_partition["name"] != "app0" or
-            app_partition["offset"] != APP_OFFSET or
-            app_partition["size"] != APP_SIZE):
-        raise ReleaseError("application partition must consume 0x10000-0x200000")
-    if user_data_partition["subtype"] != "spiffs":
-        raise ReleaseError("user-data partition must use the LittleFS-compatible spiffs subtype")
-    if (user_data_partition["offset"] != USER_DATA_OFFSET or
-            user_data_partition["size"] != USER_DATA_SIZE):
-        raise ReleaseError("userdata partition must consume 0x200000-0x3e8000")
-    if (user_nvs_partition["subtype"] != "nvs" or
-            user_nvs_partition["offset"] != USER_NVS_OFFSET or
-            user_nvs_partition["size"] != USER_NVS_SIZE):
-        raise ReleaseError("user_nvs partition must consume 0x3e8000-0x3f0000")
+    validate_partition_layout(
+        app_partition,
+        user_data_partition,
+        user_nvs_partition,
+    )
 
     sources = {
         "bootloader.bin": pio_build_dir / "bootloader.bin",
@@ -216,38 +350,41 @@ def collect_images(pio: str, environment: str) -> None:
     if sources["firmware.bin"].stat().st_size > int(app_partition["size"]):
         raise ReleaseError("firmware image exceeds the application partition")
 
-    if IMAGE_OUTPUT.exists():
-        shutil.rmtree(IMAGE_OUTPUT)
-    IMAGE_OUTPUT.mkdir(parents=True)
+    binary_output.mkdir(parents=True)
     for name, source in sources.items():
-        shutil.copy2(source, IMAGE_OUTPUT / name)
+        shutil.copy2(source, binary_output / name)
 
     board = load_board_definition(core_dir, config["board"])
     flash_mode = str(board["build"].get("flash_mode", "dio"))
     if flash_mode in ("qio", "qout"):
         flash_mode = "dio"
     flash_frequency = normalize_frequency(board["build"].get("f_flash", "80000000L"))
-
-    image_layout = [
+    image_layout = (
         ("0x0", "bootloader.bin"),
         ("0x8000", "partitions.bin"),
         ("0xe000", "boot_app0.bin"),
-        (hex(app_partition["offset"]), "firmware.bin"),
+        (hex(int(app_partition["offset"])), "firmware.bin"),
+    )
+    images = [
+        {
+            "offset": offset,
+            "file": name,
+            "size": (binary_output / name).stat().st_size,
+            "sha256": sha256(binary_output / name),
+        }
+        for offset, name in image_layout
     ]
-    images = []
-    for offset, name in image_layout:
-        path = IMAGE_OUTPUT / name
-        images.append(
-            {
-                "offset": offset,
-                "file": name,
-                "size": path.stat().st_size,
-                "sha256": sha256(path),
-            }
-        )
 
+    version = read_version()
     manifest = {
-        "schema": 4,
+        "schema": MANIFEST_SCHEMA,
+        "product": PRODUCT,
+        "version": version,
+        "release": f"v{version}",
+        "build_id": build_id,
+        "created_at": datetime.now(TAIPEI).isoformat(),
+        "git_commit": git_commit(),
+        "git_dirty": dirty,
         "environment": environment,
         "board": config["board"],
         "chip": str(board["build"]["mcu"]).lower(),
@@ -263,10 +400,11 @@ def collect_images(pio: str, environment: str) -> None:
             int(app_partition["size"]) - sources["firmware.bin"].stat().st_size
         ),
         "frontend_delivery": "embedded",
-        "frontend_file_count": len(list(WEB_OUTPUT.rglob("*.gz"))),
-        "frontend_payload_size": sum(
-            path.stat().st_size for path in WEB_OUTPUT.rglob("*.gz")
-        ),
+        "frontend_file_count": web_manifest["file_count"],
+        "frontend_payload_size": web_manifest["payload_bytes"],
+        "web": web_manifest["web"],
+        "web_process": web_manifest["web_process"],
+        "web_sha256": web_manifest["web_sha256"],
         "user_data_partition": user_data_partition["name"],
         "user_data_offset": user_data_partition["offset"],
         "user_data_size": user_data_partition["size"],
@@ -274,109 +412,301 @@ def collect_images(pio: str, environment: str) -> None:
         "user_nvs_partition": user_nvs_partition["name"],
         "user_nvs_offset": user_nvs_partition["offset"],
         "user_nvs_size": user_nvs_partition["size"],
-        "web_sha256": tree_sha256(WEB_OUTPUT),
         "images": images,
     }
-    with MANIFEST_PATH.open("w", encoding="utf-8", newline="\n") as output:
-        output.write(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+    if web_manifest.get("user_web_sha256"):
+        manifest["user_web_sha256"] = web_manifest["user_web_sha256"]
+    write_json(binary_output / "manifest.json", manifest)
+    return manifest
 
 
-def verify_release() -> dict:
-    require_web_input()
-    if not MANIFEST_PATH.is_file():
+def validate_partition_layout(
+    app_partition: dict[str, int | str],
+    user_data_partition: dict[str, int | str],
+    user_nvs_partition: dict[str, int | str],
+) -> None:
+    if (
+        app_partition["name"] != "app0"
+        or app_partition["offset"] != APP_OFFSET
+        or app_partition["size"] != APP_SIZE
+    ):
+        raise ReleaseError("application partition must consume 0x10000-0x200000")
+    if user_data_partition["subtype"] != "spiffs":
         raise ReleaseError(
-            "build/esp-image/manifest.json is missing; run make build COMPONENT=esp"
+            "user-data partition must use the LittleFS-compatible spiffs subtype"
         )
-    try:
-        manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as error:
-        raise ReleaseError("release manifest contains invalid JSON") from error
-    if manifest.get("schema") != 4:
+    if (
+        user_data_partition["offset"] != USER_DATA_OFFSET
+        or user_data_partition["size"] != USER_DATA_SIZE
+    ):
+        raise ReleaseError("userdata partition must consume 0x200000-0x3e8000")
+    if (
+        user_nvs_partition["subtype"] != "nvs"
+        or user_nvs_partition["offset"] != USER_NVS_OFFSET
+        or user_nvs_partition["size"] != USER_NVS_SIZE
+    ):
+        raise ReleaseError("user_nvs partition must consume 0x3e8000-0x3f0000")
+
+
+def create_firmware_package(binary_root: Path, image_path: Path) -> None:
+    for name in PACKAGE_NAMES:
+        if not (binary_root / name).is_file():
+            raise ReleaseError(f"firmware package input is missing: {name}")
+    unexpected = sorted(
+        path.name
+        for path in binary_root.iterdir()
+        if path.is_file() and path.name not in PACKAGE_NAMES
+    )
+    if unexpected:
+        raise ReleaseError(f"unexpected binary package input: {unexpected[0]}")
+
+    with image_path.open("wb") as image:
+        with gzip.GzipFile(
+            filename="",
+            mode="wb",
+            compresslevel=9,
+            fileobj=image,
+            mtime=0,
+        ) as compressed:
+            with tarfile.open(
+                fileobj=compressed,
+                mode="w|",
+                format=tarfile.USTAR_FORMAT,
+            ) as archive:
+                for name in PACKAGE_NAMES:
+                    content = (binary_root / name).read_bytes()
+                    information = tarfile.TarInfo(name)
+                    information.size = len(content)
+                    information.mode = 0o644
+                    information.mtime = 0
+                    information.uid = 0
+                    information.gid = 0
+                    information.uname = ""
+                    information.gname = ""
+                    archive.addfile(information, io.BytesIO(content))
+
+
+def verify_release(image: str | None = None) -> dict:
+    image_path = resolve_image_path(image)
+    snapshot_root = image_path.parent
+    manifest = verify_snapshot(snapshot_root, image_path)
+    print(f"Verified snapshot: {display_path(snapshot_root)}")
+    print(f"Verified release images: {len(manifest['images'])}")
+    return manifest
+
+
+def resolve_image_path(image: str | None) -> Path:
+    path = Path(image) if image else LATEST_ROOT / "firmware.img"
+    if not path.is_absolute():
+        path = ROOT / path
+    path = path.resolve()
+    if path.name != "firmware.img" or not path.is_file():
+        raise ReleaseError(
+            f"firmware image is missing or not named firmware.img: {display_path(path)}"
+        )
+    return path
+
+
+def verify_snapshot(snapshot_root: Path, image_path: Path) -> dict:
+    binary_root = snapshot_root / "binary"
+    web_root = snapshot_root / "web"
+    web_manifest_path = snapshot_root / "web-manifest.json"
+    manifest_path = binary_root / "manifest.json"
+    if not binary_root.is_dir() or not web_root.is_dir() or not web_manifest_path.is_file():
+        raise ReleaseError(
+            "full verification requires firmware.img beside binary/, web/, "
+            "and web-manifest.json"
+        )
+    if not manifest_path.is_file():
+        raise ReleaseError("snapshot binary/manifest.json is missing")
+
+    manifest = read_json(manifest_path, "release manifest")
+    web_manifest = read_json(web_manifest_path, "web manifest")
+    verify_manifest_metadata(manifest, web_manifest, web_root)
+    verify_images(manifest, binary_root)
+    verify_package(image_path, binary_root)
+    return manifest
+
+
+def verify_manifest_metadata(
+    manifest: dict,
+    web_manifest: dict,
+    web_root: Path,
+) -> None:
+    if manifest.get("schema") != MANIFEST_SCHEMA:
         raise ReleaseError("unsupported release manifest schema")
-    if manifest.get("web_sha256") != tree_sha256(WEB_OUTPUT):
-        raise ReleaseError("build/web no longer matches the release manifest")
-    images = manifest.get("images")
-    if not isinstance(images, list) or not images:
-        raise ReleaseError("release manifest has no images")
+    if manifest.get("product") != PRODUCT:
+        raise ReleaseError("release manifest has an invalid product")
+    if (
+        manifest.get("environment") != SUPPORTED_ENVIRONMENT
+        or manifest.get("board") != SUPPORTED_BOARD
+        or manifest.get("chip") != SUPPORTED_CHIP
+        or manifest.get("upload_baud") != SUPPORTED_UPLOAD_BAUD
+        or manifest.get("flash_mode") != SUPPORTED_FLASH_MODE
+        or manifest.get("flash_frequency") != SUPPORTED_FLASH_FREQUENCY
+        or manifest.get("flash_size") != SUPPORTED_FLASH_SIZE
+    ):
+        raise ReleaseError("release manifest has incompatible board or flash settings")
+    version = manifest.get("version")
+    if not isinstance(version, str) or not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise ReleaseError("release manifest has an invalid version")
+    if manifest.get("release") != f"v{version}":
+        raise ReleaseError("release label does not match its version")
+    if not SNAPSHOT_PATTERN.fullmatch(str(manifest.get("build_id", ""))):
+        raise ReleaseError("release manifest has an invalid build id")
+    if web_manifest.get("schema") != 1 or web_manifest.get("target") != "production":
+        raise ReleaseError("snapshot web manifest is not production")
+    if web_manifest.get("version") != version:
+        raise ReleaseError("firmware and web versions do not match")
+    if manifest.get("web") != web_manifest.get("web"):
+        raise ReleaseError("release web selection does not match web-manifest.json")
+    if manifest.get("web_process") != web_manifest.get("web_process"):
+        raise ReleaseError("release web processing does not match web-manifest.json")
+    user_hash = web_manifest.get("user_web_sha256")
+    if web_manifest.get("web") == "user":
+        if not isinstance(user_hash, str) or manifest.get("user_web_sha256") != user_hash:
+            raise ReleaseError("user web source hash does not match its manifests")
+    elif "user_web_sha256" in web_manifest or "user_web_sha256" in manifest:
+        raise ReleaseError("builtin web manifest must not record a user source hash")
+    web_hash = tree_sha256(web_root)
+    if (
+        web_manifest.get("web_sha256") != web_hash
+        or manifest.get("web_sha256") != web_hash
+    ):
+        raise ReleaseError("snapshot web no longer matches its manifests")
+    files = [path for path in web_root.rglob("*") if path.is_file()]
+    payload = sum(path.stat().st_size for path in files)
+    if (
+        web_manifest.get("file_count") != len(files)
+        or manifest.get("frontend_file_count") != len(files)
+        or web_manifest.get("payload_bytes") != payload
+        or manifest.get("frontend_payload_size") != payload
+    ):
+        raise ReleaseError("snapshot web counts no longer match its manifests")
+    if not has_logical_index(web_root):
+        raise ReleaseError("snapshot web has no logical index.html")
 
     app_start = manifest.get("app_offset")
     app_size = manifest.get("app_size")
     firmware_size = manifest.get("firmware_size")
-    app_available_size = manifest.get("app_available_size")
-    frontend_payload_size = sum(
-        path.stat().st_size for path in WEB_OUTPUT.rglob("*.gz")
-    )
-    if (manifest.get("app_partition") != "app0" or
-            app_start != APP_OFFSET or app_size != APP_SIZE or
-            not isinstance(firmware_size, int) or firmware_size <= 0 or
-            firmware_size > app_size or
-            app_available_size != app_size - firmware_size or
-            manifest.get("frontend_delivery") != "embedded" or
-            manifest.get("frontend_payload_size") != frontend_payload_size or
-            manifest.get("frontend_file_count") != len(list(WEB_OUTPUT.rglob("*.gz")))):
+    if (
+        manifest.get("app_partition") != "app0"
+        or app_start != APP_OFFSET
+        or app_size != APP_SIZE
+        or not isinstance(firmware_size, int)
+        or firmware_size <= 0
+        or firmware_size > app_size
+        or manifest.get("app_available_size") != app_size - firmware_size
+        or manifest.get("frontend_delivery") != "embedded"
+    ):
         raise ReleaseError("release manifest has an invalid embedded application layout")
-
-    user_data_start = manifest.get("user_data_offset")
-    user_data_size = manifest.get("user_data_size")
-    if (manifest.get("user_data_partition") != "userdata" or
-            user_data_start != USER_DATA_OFFSET or
-            user_data_size != USER_DATA_SIZE or
-            manifest.get("user_data_reserve_bytes") != 64 * 1024):
+    if (
+        manifest.get("user_data_partition") != "userdata"
+        or manifest.get("user_data_offset") != USER_DATA_OFFSET
+        or manifest.get("user_data_size") != USER_DATA_SIZE
+        or manifest.get("user_data_reserve_bytes") != 64 * 1024
+    ):
         raise ReleaseError("release manifest has an invalid user-data layout")
-    user_data_end = user_data_start + user_data_size
-    user_nvs_start = manifest.get("user_nvs_offset")
-    user_nvs_size = manifest.get("user_nvs_size")
-    if (manifest.get("user_nvs_partition") != "user_nvs" or
-            user_nvs_start != USER_NVS_OFFSET or
-            user_nvs_size != USER_NVS_SIZE):
+    if (
+        manifest.get("user_nvs_partition") != "user_nvs"
+        or manifest.get("user_nvs_offset") != USER_NVS_OFFSET
+        or manifest.get("user_nvs_size") != USER_NVS_SIZE
+    ):
         raise ReleaseError("release manifest has an invalid user NVS layout")
-    user_nvs_end = user_nvs_start + user_nvs_size
 
+
+def verify_images(manifest: dict, binary_root: Path) -> None:
+    images = manifest.get("images")
+    if not isinstance(images, list) or len(images) != len(IMAGE_NAMES):
+        raise ReleaseError("release manifest has an invalid image list")
+    if {image.get("file") for image in images} != set(IMAGE_NAMES):
+        raise ReleaseError("release manifest has unexpected image names")
+    allowed_files = set(PACKAGE_NAMES)
+    actual_files = {path.name for path in binary_root.iterdir() if path.is_file()}
+    if actual_files != allowed_files:
+        raise ReleaseError("binary directory has missing or unexpected files")
+
+    user_data_end = USER_DATA_OFFSET + USER_DATA_SIZE
+    user_nvs_end = USER_NVS_OFFSET + USER_NVS_SIZE
     previous_end = 0
     firmware_found = False
     for image in images:
         name = image.get("file", "")
-        path = IMAGE_OUTPUT / name
-        if not name or path.parent != IMAGE_OUTPUT or not path.is_file():
+        path = binary_root / name
+        if not name or path.parent != binary_root or not path.is_file():
             raise ReleaseError(f"release image is missing or unsafe: {name}")
         if path.stat().st_size != image.get("size"):
             raise ReleaseError(f"release image size mismatch: {name}")
         if sha256(path) != image.get("sha256"):
             raise ReleaseError(f"release image hash mismatch: {name}")
-        offset = int(str(image.get("offset", "")), 0)
+        try:
+            offset = int(str(image.get("offset", "")), 0)
+        except ValueError as error:
+            raise ReleaseError(f"release image has an invalid offset: {name}") from error
         if offset < previous_end:
             raise ReleaseError(f"release images overlap at {name}")
         image_end = offset + path.stat().st_size
         if name == "littlefs.bin":
             raise ReleaseError("release must not contain a standalone frontend filesystem")
         if name == "firmware.bin":
-            firmware_found = offset == app_start and path.stat().st_size == firmware_size
-        if offset < user_data_end and image_end > user_data_start:
+            firmware_found = (
+                offset == APP_OFFSET
+                and path.stat().st_size == manifest.get("firmware_size")
+            )
+        if offset < user_data_end and image_end > USER_DATA_OFFSET:
             raise ReleaseError(f"release image would overwrite user data: {name}")
-        if offset < user_nvs_end and image_end > user_nvs_start:
+        if offset < user_nvs_end and image_end > USER_NVS_OFFSET:
             raise ReleaseError(f"release image would overwrite user settings: {name}")
         previous_end = image_end
-
     if not firmware_found:
         raise ReleaseError("release firmware does not match the application layout")
 
-    print(f"Verified release images: {len(images)}")
-    return manifest
+
+def verify_package(image_path: Path, binary_root: Path) -> None:
+    with tarfile.open(image_path, "r:gz") as archive:
+        members = archive.getmembers()
+        names = [member.name for member in members]
+        if names != list(PACKAGE_NAMES):
+            raise ReleaseError(
+                "firmware.img must contain only flat tar.gz manifest and binary entries"
+            )
+        for member, name in zip(members, PACKAGE_NAMES):
+            if not member.isfile():
+                raise ReleaseError(f"firmware.img entry is not a regular file: {name}")
+            if (
+                member.mode != 0o644
+                or member.mtime != 0
+                or member.uid != 0
+                or member.gid != 0
+                or member.uname
+                or member.gname
+                or member.pax_headers
+            ):
+                raise ReleaseError(
+                    f"firmware.img entry has non-deterministic metadata: {name}"
+                )
+            packaged = archive.extractfile(member)
+            if packaged is None or packaged.read() != (binary_root / name).read_bytes():
+                raise ReleaseError(f"firmware.img entry does not match binary/{name}")
 
 
-def flash_release(pio: str, port: str) -> None:
+def flash_release(pio: str, port: str, image: str | None = None) -> None:
     if not port.strip():
         raise ReleaseError("a confirmed serial port is required")
-    manifest = verify_release()
+    image_path = resolve_image_path(image)
+    snapshot_root = image_path.parent
+    manifest = verify_snapshot(snapshot_root, image_path)
+    binary_root = snapshot_root / "binary"
     core_dir = platformio_core_dir(pio)
     python_executable = platformio_python(core_dir)
-    esptool = core_dir / "packages/tool-esptoolpy/esptool.py"
-    if not esptool.is_file():
-        raise ReleaseError(f"PlatformIO esptool is missing: {esptool}")
+    esptool_module = core_dir / "packages/tool-esptoolpy/esptool/__main__.py"
+    if not esptool_module.is_file():
+        raise ReleaseError(f"PlatformIO esptool module is missing: {esptool_module}")
 
     command = [
         str(python_executable),
-        str(esptool),
+        "-m",
+        "esptool",
         "--chip",
         manifest["chip"],
         "--port",
@@ -396,9 +726,84 @@ def flash_release(pio: str, port: str) -> None:
         "--flash-size",
         manifest["flash_size"],
     ]
-    for image in manifest["images"]:
-        command.extend([image["offset"], str(IMAGE_OUTPUT / image["file"])])
+    for image_record in manifest["images"]:
+        command.extend(
+            [
+                image_record["offset"],
+                str(binary_root / image_record["file"]),
+            ]
+        )
     run_command(command)
+
+
+def publish_snapshot(stage: Path, build_id: str) -> Path:
+    timestamp_root = BUILD_ROOT / build_id
+    if timestamp_root.exists():
+        raise ReleaseError(f"snapshot already exists: {display_path(timestamp_root)}")
+    os.replace(stage, timestamp_root)
+
+    latest_stage = Path(tempfile.mkdtemp(prefix=".latest-stage-", dir=BUILD_ROOT))
+    latest_stage.rmdir()
+    shutil.copytree(timestamp_root, latest_stage, copy_function=shutil.copy2)
+    replace_directory(latest_stage, LATEST_ROOT)
+    return timestamp_root
+
+
+def replace_directory(source: Path, destination: Path) -> None:
+    backup = BUILD_ROOT / ".latest-backup"
+    if backup.exists():
+        shutil.rmtree(backup)
+    had_destination = destination.exists()
+    if had_destination:
+        os.replace(destination, backup)
+    try:
+        os.replace(source, destination)
+    except Exception:
+        if had_destination and backup.exists():
+            os.replace(backup, destination)
+        raise
+    if backup.exists():
+        shutil.rmtree(backup)
+
+
+def next_build_id(now: datetime | None = None) -> str:
+    current = now.astimezone(TAIPEI) if now is not None else datetime.now(TAIPEI)
+    base = current.strftime("%Y%m%d_%H%M")
+    candidate = base
+    suffix = 2
+    while (BUILD_ROOT / candidate).exists():
+        candidate = f"{base}_{suffix:02d}"
+        suffix += 1
+    return candidate
+
+
+def clean_work() -> None:
+    if WORK_ROOT.exists():
+        shutil.rmtree(WORK_ROOT)
+
+
+def clean_outputs(remove_all: bool = False) -> None:
+    if LATEST_ROOT.exists():
+        shutil.rmtree(LATEST_ROOT)
+    clean_work()
+    for legacy_name in ("web", "demo", "esp-image", "esp-generated"):
+        legacy_path = BUILD_ROOT / legacy_name
+        if legacy_path.is_dir():
+            shutil.rmtree(legacy_path)
+    if not BUILD_ROOT.is_dir():
+        return
+    for path in list(BUILD_ROOT.iterdir()):
+        if path.name in (".latest-backup",) or path.name.startswith(
+            (".web-stage-", ".release-stage-", ".latest-stage-")
+        ):
+            if path.is_dir():
+                shutil.rmtree(path)
+            elif path.is_file():
+                path.unlink()
+        elif remove_all and path.is_dir() and SNAPSHOT_PATTERN.fullmatch(path.name):
+            shutil.rmtree(path)
+    label = "latest, transient, and timestamp outputs" if remove_all else "latest and transient outputs"
+    print(f"Removed {label}; build/.gitignore was preserved")
 
 
 def environment_config(environment: str) -> dict[str, str]:
@@ -430,15 +835,18 @@ def platformio_core_dir(pio: str) -> Path:
         capture_output=True,
         text=True,
     )
-    information = json.loads(result.stdout)
-    return Path(information["core_dir"]["value"])
+    try:
+        information = json.loads(result.stdout)
+        return Path(information["core_dir"]["value"])
+    except (json.JSONDecodeError, KeyError, TypeError) as error:
+        raise ReleaseError("PlatformIO did not report a valid core directory") from error
 
 
 def platformio_python(core_dir: Path) -> Path:
-    candidates = [
+    candidates = (
         core_dir / "penv/bin/python",
         core_dir / "penv/Scripts/python.exe",
-    ]
+    )
     for candidate in candidates:
         if candidate.is_file():
             return candidate
@@ -456,7 +864,7 @@ def resolve_partition_csv(framework_dir: Path, configured: str) -> Path:
     path = Path(configured)
     if not path.suffix:
         path = path.with_suffix(".csv")
-    candidates = [ROOT / path, framework_dir / "tools/partitions" / path.name]
+    candidates = (ROOT / path, framework_dir / "tools/partitions" / path.name)
     for candidate in candidates:
         if candidate.is_file():
             return candidate
@@ -490,7 +898,9 @@ def parse_partitions(path: Path) -> list[dict[str, int | str]]:
 
 
 def find_partition(
-    partitions: list[dict[str, int | str]], *, subtype: str
+    partitions: list[dict[str, int | str]],
+    *,
+    subtype: str,
 ) -> dict[str, int | str]:
     for partition in partitions:
         if partition["subtype"] == subtype:
@@ -499,7 +909,8 @@ def find_partition(
 
 
 def find_named_partition(
-    partitions: list[dict[str, int | str]], name: str
+    partitions: list[dict[str, int | str]],
+    name: str,
 ) -> dict[str, int | str]:
     for partition in partitions:
         if partition["name"] == name:
@@ -555,6 +966,58 @@ def tree_sha256(root: Path) -> str:
             for chunk in iter(lambda: source.read(64 * 1024), b""):
                 digest.update(chunk)
     return digest.hexdigest()
+
+
+def has_logical_index(root: Path) -> bool:
+    return (root / "index.html").is_file() or (root / "index.html.gz").is_file()
+
+
+def read_version() -> str:
+    if not VERSION_PATH.is_file():
+        raise ReleaseError("VERSION is missing")
+    version = VERSION_PATH.read_text(encoding="utf-8").strip()
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise ReleaseError(f"VERSION must use MAJOR.MINOR.PATCH, got: {version}")
+    return version
+
+
+def git_commit() -> str:
+    result = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    return result.stdout.strip() if result.returncode == 0 else "unknown"
+
+
+def git_dirty() -> bool:
+    result = subprocess.run(
+        ["git", "status", "--porcelain", "--untracked-files=normal"],
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        raise ReleaseError("Git worktree status could not be determined")
+    return bool(result.stdout.strip())
+
+
+def read_json(path: Path, label: str) -> dict:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as error:
+        raise ReleaseError(f"{label} contains invalid JSON") from error
+    if not isinstance(value, dict):
+        raise ReleaseError(f"{label} must be a JSON object")
+    return value
+
+
+def write_json(path: Path, value: dict) -> None:
+    with path.open("w", encoding="utf-8", newline="\n") as output:
+        output.write(json.dumps(value, indent=2, sort_keys=True) + "\n")
 
 
 def display_path(path: Path) -> str:

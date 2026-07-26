@@ -1,6 +1,5 @@
 # PlatformIO
 .pio/
-/build/
 compile_commands.json
 
 # Python

@@ -1,18 +1,18 @@
 # Frontend Technical Specification
 
-本文件定義 `data/` 內建裝置控制台的程式組織與工程限制。產品體驗以 [SPEC_FRONTEND_BEHAVIOR.md](SPEC_FRONTEND_BEHAVIOR.md) 為準，REST contract 以 [SPEC_API_REFERENCE.md](SPEC_API_REFERENCE.md) 為準。
+本文件定義 `builtin-web/` 內建裝置控制台、可替換的 `user-web/` 與 frontend build 的工程限制。產品體驗以 [SPEC_FRONTEND_BEHAVIOR.md](SPEC_FRONTEND_BEHAVIOR.md) 為準，REST contract 以 [SPEC_API_REFERENCE.md](SPEC_API_REFERENCE.md) 為準。
 
 ## Source of truth 與產物邊界
 
-- 所有前端功能、結構、樣式、文案與修正一律實作在 `data/`；`data/` 是唯一 frontend source of truth。
-- `build/web/` 與 `build/demo/` 都是後續執行 build 才產生的驗證／發布產物，不是前端實作位置，也不得手動修改。
-- 處理前端需求時，必須先在 `data/` 完成並確認 source change；產生 `build/`、檢查產物及執行 build verification 是其後獨立的驗證階段，不得用更新產物取代 source 實作。
-- `build/` 內仍是舊內容只代表產物尚未重建，不代表應回頭修改產物；source preview 以 `data/index.html` 及其 `data/assets/` 依賴為準。
+- 本專案內建前端的功能、結構、樣式、文案與修正一律實作在 `builtin-web/`；它是內建 console 的唯一 source of truth。
+- `user-web/` 接受使用者直接提供、可部署的完整靜態輸出；專案不替它執行 npm、Vite、React 或其他 framework build。資料夾由 tracked `.gitignore` 保留，內容預設不納入 Git。
+- `build/latest/web/` 與各時間戳快照內的 `web/` 都是 generated output，不是實作位置，也不得手動修改。每次只建立 web 或 demo 時會用 web-only 結構替換 `build/latest/`，因此既有 `binary/` 與 `firmware.img` 必須一併失效。
+- 處理內建前端需求時，必須先在 `builtin-web/` 完成並確認 source change；產生 `build/`、檢查產物及執行 build verification 是其後獨立階段。`build/` 仍是舊內容只代表尚未重建，source preview 以 `builtin-web/index.html` 及其 `assets/` 為準。
 
 ## 檔案結構
 
 ```text
-data/
+builtin-web/
 ├── index.html
 └── assets/
     ├── favicon.ico
@@ -92,7 +92,7 @@ data/
 
 ## Classic-script 載入與 namespace 邊界
 
-- `data/index.html` 的 classic-script 順序是目前的 runtime contract；`namespace.js` 必須先建立 `window.DeviceConsole`，`main.js` 必須最後啟動 application。`make test-web` 直接讀取這份順序，並驗證 bootstrap 後的 page、router、dialog 與 DOM utility 公開介面。
+- `builtin-web/index.html` 的 classic-script 順序是目前的 runtime contract；`namespace.js` 必須先建立 `window.DeviceConsole`，`main.js` 必須最後啟動 application。`make test-web` 直接讀取這份順序，並驗證 bootstrap 後的 page、router、dialog 與 DOM utility 公開介面。
 - 明確的 composition interface 放在 `DeviceConsole`：`app.shell`、`app.router`、`pages.network`、`pages.hardware`、`pages.settings`、`ui.icons`、`ui.dialog` 與 `utils.dom`。跨 page 共用且語意相同的 DOM factory（例如 `detailRow`）也放在 `utils.dom`，不得在 owner 內各存一份。
 - 現有 core direct globals 是載入順序的一部分：state 層的 `state`／`setToken`／`setLanguage`、i18n 的 `t`／`tf`／`applyLanguage`、API/resource 層的 `api`／`reportBackgroundError`／`resources`／resource snapshot functions，以及 DOM 的 `$`／`$$`／notice／format helpers。
 - Auth、System 與 Wi-Fi feature 目前也有由 Settings、router 或 composition root 呼叫的 classic-script globals；其餘同檔 helper 雖未掛在 `window` property，仍位於 shared global lexical environment。新增 file-private 能力應優先放入 owner IIFE，新增跨檔介面應掛到對應 `DeviceConsole` owner，不得再擴張未命名的全域契約。
@@ -139,14 +139,14 @@ data/
 ## Firmware serving
 
 - `ApiServer` 從 app image 的 generated asset table 提供 `/`、`/index.html` 與 `/assets/...`。
-- `data/` 是 frontend source；正式 embedded input 固定為 generated `build/web/`，不得直接從 source directory 燒入。
-- `tools/web-build/` 是唯一 frontend output tool，透過 `--target web|demo` 管理兩種獨立產物：`web` 從完整 source HTML 移除明確的 preview block、排除 preview assets、minify、轉為 deterministic gzip-only `build/web/` 並驗證產物結構；`demo` 直接複製可執行 source，供本機 HTTP server、`file://` 與 GitHub Pages 使用。此工具不得建立、清除、驗證或燒錄 ESP32 image，demo output 也不得成為 embedded input。
-- `tools/release-build/` 只消費既有且已驗證的 `build/web/`，產生 generated C++ asset header 並把它編入 `firmware.bin`；release 不建立或燒錄 `userdata` image，manifest verification 必須確認所有 image 都不與 user partition 重疊。`make build` 明確依序協調 frontend 與 ESP 工具。
-- `ApiServer` 以原始 URL 查找 generated gzip bytes、依原始副檔名回 MIME type，並回傳 `Content-Encoding: gzip` 與 `Cache-Control: no-store`；`/` 對應 `/index.html`。固定 URL 不得跨 firmware 更新沿用舊 CSS/JS。
-- 所有 asset 使用相對 URL，可從裝置 HTTP 及 `file://` 載入。
-- 不使用 CDN、remote font、remote icon、analytics 或其他外部資源。
+- `WEB=auto|builtin|user` 選擇來源；`auto` 在 `user-web/index.html` 或 `index.html.gz` 存在時選 user，空的 `user-web/` 選 builtin，若已有其他檔案卻沒有有效 index 則失敗。Raw 與 `.gz` 對應到同一 logical path 時必須拒絕。
+- `WEB_PROCESS=auto|minify-gzip|none` 控制處理；`auto` 對 builtin 使用 `minify-gzip`，對 user 使用 `none`。Builtin 與 user 都可明確覆寫；precompressed user input 只可用 `none`，指定 `minify-gzip` 時必須提供可安全處理的 raw HTML/CSS/JavaScript。
+- `tools/web-build/` 是唯一 frontend output tool。Production builtin 不論 processing mode 都移除 PREVIEW block 與 preview directory；demo 只接受 builtin 並保留 preview。完成驗證後以 private staging 原子替換 `build/latest/web/` 與 `web-manifest.json`。
+- `tools/release-build/` 只消費 `build/latest/` 內既有、已驗證且 target 為 production 的 web，產生 generated C++ asset header並編入 `firmware.bin`；demo 不得成為 embedded input。
+- `ApiServer` 依 logical URL 查找 raw 或 `.gz` storage entry並依 logical 副檔名回 MIME type。只有 gzip entry 回 `Content-Encoding: gzip` 與 `Vary: Accept-Encoding`；raw entry不加 encoding。兩者都回 `Cache-Control: no-store`，`/` 對應 `/index.html`。
+- Builtin 所有 asset 使用相對 URL且不得依賴 CDN、remote font、remote icon、analytics 或其他外部資源。User frontend 允許外部資源；本地 asset 仍須存在，hash routing 可用但不提供 history fallback。
 - 動態 mDNS URL 是連回本機裝置的功能連結，不視為外部 dependency。
-- 不引入需要 runtime build server 的架構；若使用 bundler，產物與 build 流程必須可重現且仍符合離線／embedded flash 限制。
+- User frontend 若使用 bundler，必須先在專案外完成，放入 `user-web/` 的內容要能直接部署。
 
 ## Preview 與 mock adapter
 
@@ -162,16 +162,15 @@ data/
 - Wi-Fi connect/update/reconnect 在 preview 內模擬短暫 `connecting`／`starting` 後進入 terminal runtime state；AP→STA/AP+STA update 必須走和正式 API 相同的 `202`、connection status、delayed commit/AP finalization observable flow。Preview 不建立 test id 或 commit route。
 - 假資料集中在 preview adapter，不寫入正式 module 或 API client。
 
-`data/index.html` 以明確 PREVIEW START／END block 依序載入 preview stylesheet、config 與 adapter。Release build 移除整個 block，並排除 preview directory；`build/web/` 不得包含 flag、mock adapter、preview stylesheet 或 Preview UI。
+`builtin-web/index.html` 以明確 PREVIEW START／END block 依序載入 preview stylesheet、config 與 adapter。Production build 移除整個 block並排除 preview directory；`build/latest/web/` 的 production builtin 不得包含 flag、mock adapter、preview stylesheet 或 Preview UI。
 
 ## Static demo 與 GitHub Pages
 
-- `data/index.html` 可直接由 `file://` 開啟完整 preview；`make build COMPONENT=demo` 建立等價的 `build/demo/`，供一般靜態伺服器、GitHub Pages 或獨立輸出使用，並保留 preview config 與 mock adapter。
-- `make verify COMPONENT=demo` 確認 config、adapter、application script 順序、所有 HTML asset reference 及無 symbolic link。
-- Demo 與 embedded web input 的 build／verify／clean 必須由同一個 `tools/web-build/build_web.py` 依 `--target` 處理，不得為 demo 建立另一個 tools 子目錄或平行 entry point。
-- GitHub Pages workflow 只發布 `build/demo/`，不得發布 `data/`、repository root、`build/web/` 或 ESP32 image。
+- `builtin-web/index.html` 可直接由 `file://` 開啟完整 preview；`make demo WEB_PROCESS=none` 建立等價的 `build/latest/web/`，供一般靜態伺服器、GitHub Pages 或獨立輸出使用，並保留 preview config 與 mock adapter。Demo 預設仍為 `minify-gzip`，需要一般 static server 時必須明確指定 `none`。
+- `make verify-web` 依 `web-manifest.json` 確認 config、adapter、application script 順序、HTML asset reference、raw/gzip collision、gzip 完整性及無 symbolic link。
+- Demo 與 production web 必須由同一個 `tools/web-build/build_web.py` 依 target 處理；兩者共用 `build/latest/web/`，後建者完整取代前者，不得建立第二個 demo output 或工具。
+- GitHub Pages workflow 執行 `make demo WEB_PROCESS=none` 並只發布 `build/latest/web/`；不得發布 `builtin-web/`、repository root、firmware snapshot 或 `user-web/`。
 - GitHub Pages 使用 repository subpath 時，HTML/CSS/JavaScript asset 必須維持相對 URL；`/api/...` request 由啟用的 mock adapter 攔截。
-- Demo output 與 embedded web output 分開清除、建立及驗證；兩者不得互相作為 input。
 
 ## CSS、theme 與 motion
 
@@ -188,22 +187,22 @@ data/
 ## Dependency 與輸出
 
 - 不使用前端 framework、外部 font、裝飾性 raster image 或大型視覺 dependency。
-- 正式資源使用可重現的 minify 與 deterministic gzip pipeline；不手動壓縮或為了輸出大小把 layer 重新揉成單檔。
+- 內建正式資源預設使用可重現的 minify 與 deterministic gzip pipeline；可明確指定 `WEB_PROCESS=none`。User frontend 預設保留 raw／precompressed輸入，只有使用者明確指定時才執行本專案的 minify/gzip。專案持久壓縮格式只允許 gzip，不加入 `.br`、zstd、xz、bzip2 或 ZIP；firmware package 的 TAR 僅是多檔案 container。
 - Source formatting 不受 release payload 大小驅動；source 以直接可執行與 code review 可讀性優先。
 - 每次主要改版量測正式資源、preview 與總大小，結果寫入 `tmp/verification/` 驗證紀錄，不寫入本 SPEC。
 
 ## 工程驗證要求
 
-- 先完成並檢查 `data/` source，再進入 build／verification 階段；不得把 `build/` 是否同步當作 source change 是否完成的判準。
-- 修改 `data/` 後至少執行 `make build COMPONENT=web` 與 `make verify COMPONENT=web`；需產生包含前端的可燒錄 firmware 時再執行 `make build COMPONENT=esp`，完整流程可使用預設 `make build`。不得以原始 `data/` 直接建立正式 app image。
-- 檢查 `build/web/` 不含 `assets/js/preview/`、preview script entry 或 PREVIEW marker。
-- 檢查 `build/web/` 只有有效 `.gz` 檔，且解壓後的 `index.html` 所引用資源都有對應 gzip file。
-- `make verify COMPONENT=web` 必須獨立確認 processed web 結構、gzip 完整性與 asset references；`make verify COMPONENT=esp` 必須確認 embedded frontend metadata、firmware image 與 manifest hash 一致；預設 `make verify` 依序驗證 release 的兩者。
-- 以 `file://data/index.html`、`file://build/demo/index.html` 及本機 HTTP server 在 mock flag 開啟時檢查 script load/runtime error、主要 view 與 mock state，並以 `?mock=0` 確認 adapter 可明確停用。
-- 執行 `make build COMPONENT=demo` 與 `make verify COMPONENT=demo`，確認靜態 demo 保留 mock flag 與 adapter；GitHub Pages workflow 變更時檢查 YAML syntax 及官方 action contract。
+- 先完成並檢查 `builtin-web/` source，再進入 build／verification 階段；不得把 `build/` 是否同步當作 source change 是否完成的判準。
+- 修改內建前端後至少執行 `make web WEB=builtin` 與 `make verify-web`；需產生可燒錄 firmware 時執行 `make esp`，完整流程使用 `make build WEB=builtin`。不得以 source directory 直接建立正式 app image。
+- Production builtin 檢查 `build/latest/web/` 不含 `assets/js/preview/`、preview script entry 或 PREVIEW marker；`minify-gzip` output 必須只有有效 `.gz`，`none` output 可為 raw。
+- User fixture 必須各驗證 default `none` 與 opt-in `minify-gzip`；不完整的 user tree、raw/gzip logical collision、無有效 index、unsafe path 或無法處理的 compressed input必須安全失敗。
+- `make verify-web` 獨立確認 processed web 與 web manifest；`make verify` 同時確認 latest production web、binary manifest、所有 image hash、flat tar.gz `firmware.img` 與 web/firmware hash 關係。歷史快照使用 `make verify IMAGE=build/<timestamp>/firmware.img`。
+- 以 `file://builtin-web/index.html`、`build/latest/web/` 的 unprocessed demo 及本機 HTTP server在 mock flag 開啟時檢查 script load/runtime error、主要 view 與 mock state，並以 `?mock=0` 確認 adapter 可明確停用。
+- 執行 `make demo WEB_PROCESS=none` 與 `make verify-web`，確認靜態 demo保留 mock flag 與 adapter；GitHub Pages workflow 變更時檢查 YAML syntax 及官方 action contract。
 - 至少檢查 360、390、768、1280 px viewport 的整頁 overflow。
 - 檢查 keyboard navigation、focus、live region 與動態字串 escape。
-- `make test-web` 必須以 actual `data/index.html` classic-script 順序，分別透過 `file://` 與本機 HTTP 執行 headless browser contracts，涵蓋 ResourceStore stale response、formal/mock API client 邊界、login/session/password、AP protection restart、save-dock/form width alignment、dialog focus lifecycle 與 Wi-Fi safe-transition stale protection；暫存 harness/profile 只寫入 ignored `tmp/web-tests/`。
+- `make test-web` 必須以 actual `builtin-web/index.html` classic-script 順序，分別透過 `file://` 與本機 HTTP 執行 headless browser contracts，涵蓋 ResourceStore stale response、formal/mock API client 邊界、login/session/password、AP protection restart、save-dock/form width alignment、dialog focus lifecycle 與 Wi-Fi safe-transition stale protection；暫存 harness/profile 只寫入 ignored `tmp/web-tests/`。
 - 檢查正式資源沒有 remote dependency。
 - 最終整合以真實裝置 HTTP 驗證公開狀態、session、scan、save、password、hostname 與 reset。
 - 所有日期結果與未通過項目記在 `tmp/verification/`，不得把執行狀態混入規格。

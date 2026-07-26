@@ -1,6 +1,6 @@
 # Behavior Specification
 
-本文件定義 `data/` 以外的產品需求與可觀察行為，類似 PM SPEC。REST request/response 的精確格式以 [SPEC_API_REFERENCE.md](SPEC_API_REFERENCE.md) 為準；firmware 程式組織以 [SPEC_TECHNICAL.md](SPEC_TECHNICAL.md) 為準；內建網頁體驗另見 [SPEC_FRONTEND_BEHAVIOR.md](SPEC_FRONTEND_BEHAVIOR.md)。
+本文件定義內建前端以外的產品需求與可觀察行為，類似 PM SPEC。REST request/response 的精確格式以 [SPEC_API_REFERENCE.md](SPEC_API_REFERENCE.md) 為準；firmware 程式組織以 [SPEC_TECHNICAL.md](SPEC_TECHNICAL.md) 為準；內建網頁體驗另見 [SPEC_FRONTEND_BEHAVIOR.md](SPEC_FRONTEND_BEHAVIOR.md)。
 
 ## 產品定位
 
@@ -10,7 +10,7 @@ Wi-Fi 設定以 REST API 為核心，內建網頁只是 REST client。同一套�
 
 - 使用者操作內建網頁。
 - AI 或自動化工具直接呼叫 REST API。
-- 其他 ESP32 IoT 專案複用 Wi-Fi 與基本監控 foundation，並可替換自己的 `data/`。
+- 其他 ESP32 IoT 專案複用 Wi-Fi 與基本監控 foundation，並可透過 `user-web/` 包入自己的前端。
 
 專案同時是可直接 fork 的完整 app 與可抽出的 IoT connectivity foundation。允許為復用性保留少量架構成本，但使用 foundation 的專案應只需最低程度修改。預設值應保持通用，不長期綁定特定開發板。
 
@@ -153,7 +153,7 @@ Wi-Fi 設定以 REST API 為核心，內建網頁只是 REST client。同一套�
 
 ## 可替換與地端運作
 
-- Firmware source 不手寫 HTML；`data/` 及其資源可由產品替換，release build 將處理後的 gzip 靜態產物編譯進 `app0`，與韌體一起燒錄。
+- Firmware source 不手寫 HTML；本專案預設前端在 `builtin-web/`，使用者可直接提供 `user-web/` 靜態產物。Release build 依 `WEB`／`WEB_PROCESS` 選擇與處理後，把 raw 或 gzip 靜態資源編譯進 `app0`，與韌體一起燒錄。
 - 替換頁只需遵守 REST API contract，不得依賴 firmware 內部 class。
 - AP IP 上必須可使用內建網頁與 REST API；寫入 API 仍受 session 保護。
 - 裝置及內建頁面不得依賴 CDN、雲端帳號或外部網際網路才能完成設定。

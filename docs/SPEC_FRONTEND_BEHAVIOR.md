@@ -1,6 +1,6 @@
 # Frontend Behavior Specification
 
-本文件定義 `data/` 內建網頁的使用者故事與可觀察體驗，類似 PM SPEC。Firmware 行為以 [SPEC_BEHAVIOR.md](SPEC_BEHAVIOR.md) 為準，request/response 以 [SPEC_API_REFERENCE.md](SPEC_API_REFERENCE.md) 為準，前端檔案與程式組織以 [SPEC_FRONTEND_TECHNICAL.md](SPEC_FRONTEND_TECHNICAL.md) 為準。
+本文件定義 `builtin-web/` 內建網頁的使用者故事與可觀察體驗，類似 PM SPEC。Firmware 行為以 [SPEC_BEHAVIOR.md](SPEC_BEHAVIOR.md) 為準，request/response 以 [SPEC_API_REFERENCE.md](SPEC_API_REFERENCE.md) 為準，前端檔案與程式組織以 [SPEC_FRONTEND_TECHNICAL.md](SPEC_FRONTEND_TECHNICAL.md) 為準。
 
 ## 目標
 
@@ -224,7 +224,7 @@ Settings 只有有效 session 才可見，所有寫入或控制 request 都帶 B
 ## Preview 與公開 Demo
 
 - 同一份前端可透過明確 mock flag 在 `file://`、本機 HTTP server 或靜態網站啟用假 API；不得以 URL protocol 隱含決定是否使用假資料。
-- 使用者可直接雙擊 `data/index.html` 開啟完整 preview；最小 source HTML 由本地 application modules 直接 mount shell 與目前頁面，不得依賴 build-time fragment 展開才產生畫面。
+- 使用者可直接雙擊 `builtin-web/index.html` 開啟完整 preview；最小 source HTML 由本地 application modules 直接 mount shell 與目前頁面，不得依賴 build-time fragment 展開才產生畫面。
 - Mock 啟用時在 topbar 的 Refresh 左側持續顯示小型 `PREVIEW／假資料` badge，避免訪客誤認為真實裝置資料；badge 開啟獨立 Preview dialog，放置測試登入資訊與 `Reset demo`，不使用固定 banner，也不把 Preview 內容加入公共 Menu。
 - Preview badge、dialog 詳情與 Reset 動作必須跟隨目前介面語言，不得在英文模式混入中文提示。
 - `Reset demo` 立即顯示進行中狀態，清除 preview session、回到 Network 並重新載入初始假資料；完成後必須顯示已重設訊息，語言偏好可保留。

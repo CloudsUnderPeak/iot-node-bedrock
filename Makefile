@@ -4,54 +4,72 @@ PIO ?= pio
 PIO_ENV ?= firebeetle2_esp32c6
 PYTHON ?= python3
 PORT ?=
+IMAGE ?=
+WEB ?= auto
+WEB_PROCESS ?= auto
 RELEASE_TOOL := tools/release-build/build_release.py
 WEB_TOOL := tools/web-build/build_web.py
-BUILD_COMPONENTS := release web demo esp all
-VERIFY_COMPONENTS := release web demo esp all
-CLEAN_COMPONENTS := all release web demo esp
 
-.PHONY: help build verify clean test test-web deploy flash
+ifneq ($(origin COMPONENT),undefined)
+$(error COMPONENT was removed; use direct targets: make web, make demo, or make esp)
+endif
 
-validate-component = $(if $(filter $(1),$(2)),,$(error Invalid COMPONENT '$(1)'; choose one of: $(2)))
+.PHONY: help build web demo esp verify verify-web clean all test test-web deploy flash
 
 help:
 	@printf '%s\n' \
-		'make build [COMPONENT=...]  Build release (default), web, demo, esp, or all.' \
-		'make verify [COMPONENT=...] Verify release (default), web, demo, esp, or all.' \
-		'make clean [COMPONENT=...]  Clean all (default), release, web, demo, or esp.' \
-		'make test                   Build the release and run native/browser tests.' \
-		'make test-web               Run source frontend tests in headless Chrome/Edge.' \
-		'make deploy PORT=<port>     Clean, build, verify, and flash web plus ESP32 images.' \
-		'make flash PORT=<port>      Flash verified files already under build/esp-image.' \
+		'make build                         Build selected web, firmware, and a snapshot.' \
+		'make build WEB=builtin             Build builtin web plus firmware.' \
+		'make build WEB=user                Build user web plus firmware.' \
+		'make web [WEB=...] [WEB_PROCESS=...] Build production web only.' \
+		'make demo [WEB_PROCESS=...]        Build builtin mock demo only.' \
+		'make esp                           Build firmware from current production web.' \
+		'make verify [IMAGE=...]            Verify latest or historical full snapshot.' \
+		'make verify-web                    Verify current build/latest/web only.' \
+		'make flash PORT=<port> [IMAGE=...] Flash an existing verified snapshot.' \
+		'make deploy PORT=<port> [WEB=...]  Clean, build, verify, and flash.' \
+		'make clean                         Remove latest and transient outputs.' \
+		'make clean all                     Also remove timestamp snapshots.' \
+		'make test                          Build and run native/browser tests.' \
 		'' \
-		'Components: release=web+esp, web, demo, esp, all=release+demo' \
-		'Optional variables: COMPONENT=<name> PIO=<command> PYTHON=<command> PIO_ENV=<environment>'
+		'WEB: auto (default), builtin, user' \
+		'WEB_PROCESS: auto (default), minify-gzip, none' \
+		'auto processing: builtin=minify-gzip, user=none'
 
-build: COMPONENT ?= release
 build:
-	$(call validate-component,$(COMPONENT),$(BUILD_COMPONENTS))
-	$(if $(filter release all,$(COMPONENT)),$(PYTHON) $(WEB_TOOL) build --target web)
-	$(if $(filter web,$(COMPONENT)),$(PYTHON) $(WEB_TOOL) build --target web)
-	$(if $(filter esp,$(COMPONENT)),$(PYTHON) $(WEB_TOOL) verify --target web)
-	$(if $(filter release esp all,$(COMPONENT)),$(PYTHON) $(RELEASE_TOOL) build --pio "$(PIO)" --environment "$(PIO_ENV)")
-	$(if $(filter demo all,$(COMPONENT)),$(PYTHON) $(WEB_TOOL) build --target demo)
+	+@$(MAKE) --no-print-directory web WEB="$(WEB)" WEB_PROCESS="$(WEB_PROCESS)"
+	+@$(MAKE) --no-print-directory esp
 
-verify: COMPONENT ?= release
+web:
+	$(PYTHON) $(WEB_TOOL) build --target production --web "$(WEB)" --process "$(WEB_PROCESS)"
+
+demo:
+	$(PYTHON) $(WEB_TOOL) build --target demo --web builtin --process "$(WEB_PROCESS)"
+
+esp:
+	$(PYTHON) $(WEB_TOOL) verify --target production
+	$(PYTHON) $(RELEASE_TOOL) build --pio "$(PIO)" --environment "$(PIO_ENV)"
+
 verify:
-	$(call validate-component,$(COMPONENT),$(VERIFY_COMPONENTS))
-	$(if $(filter release web all,$(COMPONENT)),$(PYTHON) $(WEB_TOOL) verify --target web)
-	$(if $(filter release esp all,$(COMPONENT)),$(PYTHON) $(RELEASE_TOOL) verify)
-	$(if $(filter demo all,$(COMPONENT)),$(PYTHON) $(WEB_TOOL) verify --target demo)
+	@if [ -z "$(strip $(IMAGE))" ]; then \
+		$(PYTHON) $(WEB_TOOL) verify --target production; \
+	fi
+	$(PYTHON) $(RELEASE_TOOL) verify $(if $(strip $(IMAGE)),--image "$(IMAGE)")
 
-clean: COMPONENT ?= all
+verify-web:
+	$(PYTHON) $(WEB_TOOL) verify
+
 clean:
-	$(call validate-component,$(COMPONENT),$(CLEAN_COMPONENTS))
-	$(if $(filter all release web,$(COMPONENT)),$(PYTHON) $(WEB_TOOL) clean --target web)
-	$(if $(filter all release esp,$(COMPONENT)),$(PYTHON) $(RELEASE_TOOL) clean)
-	$(if $(filter all demo,$(COMPONENT)),$(PYTHON) $(WEB_TOOL) clean --target demo)
+	$(PYTHON) $(RELEASE_TOOL) clean $(if $(filter all,$(MAKECMDGOALS)),--all)
+
+all:
+	@if [ "$(firstword $(MAKECMDGOALS))" != "clean" ]; then \
+		echo "'all' is only a cleanup modifier; use: make clean all" >&2; \
+		exit 2; \
+	fi
 
 test:
-	+@$(MAKE) --no-print-directory build COMPONENT=release
+	+@$(MAKE) --no-print-directory build
 	+@$(MAKE) --no-print-directory test-web
 	PIO_ENV="$(PIO_ENV)" bash tools/native-test/test_native.sh
 
@@ -63,14 +81,14 @@ deploy:
 		echo 'PORT is required. Confirm the current port, then run: make deploy PORT=<port>' >&2; \
 		exit 2; \
 	fi
-	$(MAKE) clean COMPONENT=release
-	$(MAKE) build COMPONENT=release
-	$(MAKE) flash PORT="$(PORT)"
+	+@$(MAKE) --no-print-directory clean
+	+@$(MAKE) --no-print-directory build WEB="$(WEB)" WEB_PROCESS="$(WEB_PROCESS)"
+	+@$(MAKE) --no-print-directory flash PORT="$(PORT)"
 
 flash:
 	@if [ -z "$(strip $(PORT))" ]; then \
 		echo 'PORT is required. Confirm the current port, then run: make flash PORT=<port>' >&2; \
 		exit 2; \
 	fi
-	$(MAKE) verify COMPONENT=release
-	$(PYTHON) $(RELEASE_TOOL) flash --pio "$(PIO)" --port "$(PORT)"
+	+@$(MAKE) --no-print-directory verify IMAGE="$(IMAGE)"
+	$(PYTHON) $(RELEASE_TOOL) flash --pio "$(PIO)" --port "$(PORT)" $(if $(strip $(IMAGE)),--image "$(IMAGE)")

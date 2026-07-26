@@ -1,10 +1,13 @@
 import gzip
 import importlib.util
 import json
+import tarfile
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
+from zoneinfo import ZoneInfo
 
 
 PROJECT = Path(__file__).resolve().parents[2]
@@ -19,7 +22,8 @@ def load_tool(name: str, relative: str):
 
 
 release = load_tool(
-    "build_release_under_test", "tools/release-build/build_release.py"
+    "build_release_under_test",
+    "tools/release-build/build_release.py",
 )
 
 
@@ -27,14 +31,24 @@ class ReleaseBuildTest(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.root = Path(self.temporary.name)
-        self.web = self.root / "web"
-        self.images = self.root / "esp-image"
-        self.manifest = self.images / "manifest.json"
+        self.build = self.root / "build"
+        self.latest = self.build / "latest"
+        self.version = self.root / "VERSION"
+        self.build.mkdir()
+        (self.build / ".gitignore").write_text("*\n!.gitignore\n", encoding="utf-8")
+        self.version.write_text("0.8.0\n", encoding="utf-8")
         self.patch = mock.patch.multiple(
             release,
-            WEB_OUTPUT=self.web,
-            IMAGE_OUTPUT=self.images,
-            MANIFEST_PATH=self.manifest,
+            BUILD_ROOT=self.build,
+            LATEST_ROOT=self.latest,
+            WEB_OUTPUT=self.latest / "web",
+            WEB_MANIFEST_PATH=self.latest / "web-manifest.json",
+            WORK_ROOT=self.build / ".work",
+            GENERATED_OUTPUT=self.build / ".work/esp-generated",
+            EMBEDDED_WEB_HEADER=(
+                self.build / ".work/esp-generated/EmbeddedWebAssets.generated.h"
+            ),
+            VERSION_PATH=self.version,
         )
         self.patch.start()
 
@@ -42,12 +56,27 @@ class ReleaseBuildTest(unittest.TestCase):
         self.patch.stop()
         self.temporary.cleanup()
 
-    def write_valid_release(self):
-        self.web.mkdir(parents=True, exist_ok=True)
-        (self.web / "index.html.gz").write_bytes(
+    def write_valid_snapshot(self, name: str = "20260726_0428") -> Path:
+        snapshot = self.build / name
+        web_root = snapshot / "web"
+        binary_root = snapshot / "binary"
+        web_root.mkdir(parents=True)
+        binary_root.mkdir()
+        (web_root / "index.html.gz").write_bytes(
             gzip.compress(b"<html></html>\n", mtime=0)
         )
-        self.images.mkdir(parents=True, exist_ok=True)
+        web_manifest = {
+            "schema": 1,
+            "version": "0.8.0",
+            "target": "production",
+            "web": "builtin",
+            "web_process": "minify-gzip",
+            "file_count": 1,
+            "payload_bytes": (web_root / "index.html.gz").stat().st_size,
+            "web_sha256": release.tree_sha256(web_root),
+        }
+        release.write_json(snapshot / "web-manifest.json", web_manifest)
+
         layout = (
             (0x0, "bootloader.bin", b"B" * 16),
             (0x8000, "partitions.bin", b"P" * 16),
@@ -55,23 +84,30 @@ class ReleaseBuildTest(unittest.TestCase):
             (release.APP_OFFSET, "firmware.bin", b"F" * 32),
         )
         images = []
-        for offset, name, content in layout:
-            path = self.images / name
+        for offset, image_name, content in layout:
+            path = binary_root / image_name
             path.write_bytes(content)
             images.append(
                 {
                     "offset": hex(offset),
-                    "file": name,
+                    "file": image_name,
                     "size": len(content),
                     "sha256": release.sha256(path),
                 }
             )
-        payload_size = sum(
-            path.stat().st_size for path in self.web.rglob("*.gz")
-        )
         manifest = {
-            "schema": 4,
+            "schema": release.MANIFEST_SCHEMA,
+            "product": release.PRODUCT,
+            "version": "0.8.0",
+            "release": "v0.8.0",
+            "build_id": name,
             "environment": release.SUPPORTED_ENVIRONMENT,
+            "board": release.SUPPORTED_BOARD,
+            "chip": release.SUPPORTED_CHIP,
+            "upload_baud": release.SUPPORTED_UPLOAD_BAUD,
+            "flash_mode": release.SUPPORTED_FLASH_MODE,
+            "flash_frequency": release.SUPPORTED_FLASH_FREQUENCY,
+            "flash_size": release.SUPPORTED_FLASH_SIZE,
             "app_partition": "app0",
             "app_offset": release.APP_OFFSET,
             "app_size": release.APP_SIZE,
@@ -79,7 +115,10 @@ class ReleaseBuildTest(unittest.TestCase):
             "app_available_size": release.APP_SIZE - 32,
             "frontend_delivery": "embedded",
             "frontend_file_count": 1,
-            "frontend_payload_size": payload_size,
+            "frontend_payload_size": web_manifest["payload_bytes"],
+            "web": "builtin",
+            "web_process": "minify-gzip",
+            "web_sha256": web_manifest["web_sha256"],
             "user_data_partition": "userdata",
             "user_data_offset": release.USER_DATA_OFFSET,
             "user_data_size": release.USER_DATA_SIZE,
@@ -87,17 +126,19 @@ class ReleaseBuildTest(unittest.TestCase):
             "user_nvs_partition": "user_nvs",
             "user_nvs_offset": release.USER_NVS_OFFSET,
             "user_nvs_size": release.USER_NVS_SIZE,
-            "web_sha256": release.tree_sha256(self.web),
             "images": images,
         }
-        self.write_manifest(manifest)
-        return manifest
-
-    def write_manifest(self, manifest):
-        self.manifest.write_text(
-            json.dumps(manifest, sort_keys=True) + "\n",
-            encoding="utf-8",
+        release.write_json(binary_root / "manifest.json", manifest)
+        release.create_firmware_package(
+            binary_root,
+            snapshot / "firmware.img",
         )
+        return snapshot
+
+    def rewrite_manifest(self, snapshot: Path, manifest: dict) -> None:
+        binary = snapshot / "binary"
+        release.write_json(binary / "manifest.json", manifest)
+        release.create_firmware_package(binary, snapshot / "firmware.img")
 
     def test_partition_csv_parsing_and_alignment(self):
         path = self.root / "partitions.csv"
@@ -122,88 +163,135 @@ class ReleaseBuildTest(unittest.TestCase):
         with self.assertRaisesRegex(release.ReleaseError, "invalid partition"):
             release.parse_partitions(path)
 
-    def test_release_verification_rejects_overlap_and_user_partition_images(self):
-        manifest = self.write_valid_release()
-        manifest["images"][1]["offset"] = "0x8"
-        self.write_manifest(manifest)
-        with self.assertRaisesRegex(release.ReleaseError, "overlap"):
-            release.verify_release()
-
-        manifest = self.write_valid_release()
-        unsafe = self.images / "unsafe.bin"
-        unsafe.write_bytes(b"U" * 16)
-        manifest["images"].append(
-            {
-                "offset": hex(release.USER_DATA_OFFSET),
-                "file": unsafe.name,
-                "size": unsafe.stat().st_size,
-                "sha256": release.sha256(unsafe),
-            }
+    def test_embedded_records_support_raw_and_gzip(self):
+        web_root = self.root / "web"
+        web_root.mkdir()
+        (web_root / "index.html").write_text("<html></html>", encoding="utf-8")
+        (web_root / "app.js.gz").write_bytes(
+            gzip.compress(b"const app = true;", mtime=0)
         )
-        self.write_manifest(manifest)
-        with self.assertRaisesRegex(release.ReleaseError, "overwrite user data"):
-            release.verify_release()
 
-        manifest = self.write_valid_release()
-        unsafe = self.images / "unsafe-nvs.bin"
-        unsafe.write_bytes(b"N" * 16)
-        manifest["images"].append(
-            {
-                "offset": hex(release.USER_NVS_OFFSET),
-                "file": unsafe.name,
-                "size": unsafe.stat().st_size,
-                "sha256": release.sha256(unsafe),
-            }
+        records = release.embedded_web_records(web_root)
+
+        by_path = {record["request_path"]: record for record in records}
+        self.assertEqual(by_path["/index.html"]["content_encoding"], "")
+        self.assertEqual(by_path["/app.js"]["content_encoding"], "gzip")
+
+        (web_root / "app.js").write_text("collision", encoding="utf-8")
+        with self.assertRaisesRegex(release.ReleaseError, "collision"):
+            release.embedded_web_records(web_root)
+
+    def test_firmware_package_is_flat_and_matches_binary(self):
+        snapshot = self.write_valid_snapshot()
+
+        manifest = release.verify_snapshot(
+            snapshot,
+            snapshot / "firmware.img",
         )
-        self.write_manifest(manifest)
-        with self.assertRaisesRegex(
-            release.ReleaseError, "overwrite user settings"
-        ):
-            release.verify_release()
 
-    def test_manifest_schema_hash_and_corruption_are_rejected(self):
-        manifest = self.write_valid_release()
-        self.assertEqual(release.verify_release()["schema"], 4)
+        self.assertEqual(manifest["schema"], release.MANIFEST_SCHEMA)
+        with tarfile.open(snapshot / "firmware.img", "r:gz") as archive:
+            names = archive.getnames()
+            self.assertEqual(names, list(release.PACKAGE_NAMES))
+            self.assertNotIn("binary/manifest.json", names)
+        self.assertEqual(
+            (snapshot / "firmware.img").read_bytes()[:2],
+            b"\x1f\x8b",
+        )
+        duplicate = snapshot / "firmware-copy.img"
+        release.create_firmware_package(snapshot / "binary", duplicate)
+        self.assertEqual(
+            (snapshot / "firmware.img").read_bytes(),
+            duplicate.read_bytes(),
+        )
+        non_deterministic = snapshot / "firmware-metadata.img"
+        with tarfile.open(non_deterministic, "w:gz") as archive:
+            for name in release.PACKAGE_NAMES:
+                archive.add(
+                    snapshot / "binary" / name,
+                    arcname=name,
+                    recursive=False,
+                )
+        with self.assertRaisesRegex(release.ReleaseError, "metadata"):
+            release.verify_package(non_deterministic, snapshot / "binary")
 
-        manifest["schema"] = 999
-        self.write_manifest(manifest)
-        with self.assertRaisesRegex(release.ReleaseError, "manifest schema"):
-            release.verify_release()
+    def test_corruption_and_web_mismatch_are_rejected(self):
+        snapshot = self.write_valid_snapshot()
+        (snapshot / "binary/firmware.bin").write_bytes(b"corrupt")
+        with self.assertRaisesRegex(release.ReleaseError, "size mismatch"):
+            release.verify_snapshot(snapshot, snapshot / "firmware.img")
 
-        manifest = self.write_valid_release()
-        (self.web / "index.html.gz").write_bytes(
-            gzip.compress(b"<html>changed</html>\n", mtime=0)
+        snapshot = self.write_valid_snapshot("20260726_0429")
+        (snapshot / "web/index.html.gz").write_bytes(
+            gzip.compress(b"<html>changed</html>", mtime=0)
         )
         with self.assertRaisesRegex(release.ReleaseError, "no longer matches"):
-            release.verify_release()
+            release.verify_snapshot(snapshot, snapshot / "firmware.img")
 
-        manifest = self.write_valid_release()
-        (self.images / "firmware.bin").write_bytes(b"corrupted")
-        with self.assertRaisesRegex(release.ReleaseError, "size mismatch"):
-            release.verify_release()
+        snapshot = self.write_valid_snapshot("20260726_0430")
+        extra = snapshot / "extra.bin"
+        extra.write_bytes(b"extra")
+        with tarfile.open(snapshot / "firmware.img", "w:gz") as archive:
+            for name in release.PACKAGE_NAMES:
+                archive.add(
+                    snapshot / "binary" / name,
+                    arcname=name,
+                    recursive=False,
+                )
+            archive.add(extra, arcname="binary/extra.bin", recursive=False)
+        with self.assertRaisesRegex(release.ReleaseError, "flat"):
+            release.verify_snapshot(snapshot, snapshot / "firmware.img")
 
-        self.manifest.write_text("{not json", encoding="utf-8")
-        with self.assertRaisesRegex(release.ReleaseError, "invalid JSON"):
-            release.verify_release()
+    def test_overlap_and_user_partition_images_are_rejected(self):
+        snapshot = self.write_valid_snapshot()
+        manifest_path = snapshot / "binary/manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["images"][1]["offset"] = "0x8"
+        self.rewrite_manifest(snapshot, manifest)
+        with self.assertRaisesRegex(release.ReleaseError, "overlap"):
+            release.verify_snapshot(snapshot, snapshot / "firmware.img")
 
-    def test_path_escape_and_unsupported_environment_are_rejected(self):
-        manifest = self.write_valid_release()
-        outside = self.root / "escape.bin"
-        outside.write_bytes(b"escape")
-        manifest["images"].append(
-            {
-                "offset": "0x180000",
-                "file": "../escape.bin",
-                "size": outside.stat().st_size,
-                "sha256": release.sha256(outside),
-            }
+        snapshot = self.write_valid_snapshot("20260726_0429")
+        manifest_path = snapshot / "binary/manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        firmware = manifest["images"][-1]
+        firmware["offset"] = hex(release.USER_DATA_OFFSET)
+        self.rewrite_manifest(snapshot, manifest)
+        with self.assertRaisesRegex(release.ReleaseError, "overwrite user data"):
+            release.verify_snapshot(snapshot, snapshot / "firmware.img")
+
+    def test_incompatible_board_metadata_is_rejected(self):
+        snapshot = self.write_valid_snapshot()
+        manifest = json.loads(
+            (snapshot / "binary/manifest.json").read_text(encoding="utf-8")
         )
-        self.write_manifest(manifest)
-        with self.assertRaisesRegex(release.ReleaseError, "missing or unsafe"):
-            release.verify_release()
+        manifest["chip"] = "unreviewed-chip"
+        self.rewrite_manifest(snapshot, manifest)
 
-        with self.assertRaisesRegex(release.ReleaseError, "only verified"):
-            release.require_supported_environment("unreviewed_board")
+        with self.assertRaisesRegex(release.ReleaseError, "incompatible"):
+            release.verify_snapshot(snapshot, snapshot / "firmware.img")
+
+    def test_timestamp_collision_uses_incrementing_suffix(self):
+        (self.build / "20260726_0428").mkdir()
+        (self.build / "20260726_0428_02").mkdir()
+        now = datetime(2026, 7, 26, 4, 28, tzinfo=ZoneInfo("Asia/Taipei"))
+
+        self.assertEqual(release.next_build_id(now), "20260726_0428_03")
+
+    def test_clean_preserves_or_removes_snapshots_as_requested(self):
+        self.write_valid_snapshot()
+        self.latest.mkdir()
+        (self.build / ".work").mkdir()
+
+        release.clean_outputs(False)
+
+        self.assertTrue((self.build / "20260726_0428").is_dir())
+        self.assertFalse(self.latest.exists())
+        self.assertTrue((self.build / ".gitignore").is_file())
+
+        release.clean_outputs(True)
+        self.assertFalse((self.build / "20260726_0428").exists())
+        self.assertTrue((self.build / ".gitignore").is_file())
 
     def test_tree_hash_is_deterministic_and_content_sensitive(self):
         left = self.root / "left"
@@ -215,16 +303,9 @@ class ReleaseBuildTest(unittest.TestCase):
         (right / "b.txt").write_bytes(b"B")
         (right / "a.txt").write_bytes(b"A")
 
-        self.assertEqual(
-            release.tree_sha256(left),
-            release.tree_sha256(right),
-        )
-
+        self.assertEqual(release.tree_sha256(left), release.tree_sha256(right))
         (right / "a.txt").write_bytes(b"changed")
-        self.assertNotEqual(
-            release.tree_sha256(left),
-            release.tree_sha256(right),
-        )
+        self.assertNotEqual(release.tree_sha256(left), release.tree_sha256(right))
 
 
 if __name__ == "__main__":

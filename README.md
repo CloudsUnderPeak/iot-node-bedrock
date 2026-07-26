@@ -49,8 +49,8 @@ For everyday use, network, hardware, and storage status remain visible without s
 The static demo uses simulated device data, so you can explore public status pages, authentication, Wi-Fi scanning, and every settings flow without an ESP32.
 
 ```bash
-make build COMPONENT=demo
-python3 -m http.server 8000 --directory build/demo
+make demo WEB_PROCESS=none
+python3 -m http.server 8000 --directory build/latest/web
 ```
 
 Open [http://localhost:8000/](http://localhost:8000/) and use the following credentials to enter Settings:
@@ -85,31 +85,58 @@ After flashing, connect to a Wi-Fi network named like `esp32-device-XXXX`, then 
 
 This repository is both a complete application you can fork and a reusable ESP32 Wi-Fi foundation:
 
-- Start with the web assets in `data/` to change the look and branding.
+- Edit `builtin-web/` when changing this project's built-in console.
+- Put a complete, directly deployable frontend in ignored `user-web/`, then run
+  `make build WEB=user`. With the default `WEB=auto`, a valid user frontend is
+  selected automatically; otherwise the built-in console is used.
 - Build product features on top of the existing authentication, configuration, and REST API foundation.
 - Connect directly to the REST API for automated management without a browser.
 
 Common development commands:
 
 ```bash
-make build                       # Build the release
-make test                        # Build and run native, tool, and browser tests
-make test-web                    # Run frontend contracts in a headless browser
-make build COMPONENT=web         # Build only the processed embedded web input
-make build COMPONENT=demo        # Build only the static demo
-make build COMPONENT=esp         # Build only the ESP32 images
-make verify COMPONENT=release    # Verify the release artifacts
-make flash PORT=/dev/ttyACM0      # Flash existing verified artifacts
+make build                              # Auto-select web and build a full snapshot
+make build WEB=builtin                  # Built-in frontend plus firmware
+make build WEB=user                     # User frontend plus firmware
+make web [WEB=...] [WEB_PROCESS=...]    # Process frontend only
+make demo WEB_PROCESS=none              # Static mock demo under build/latest/web
+make esp                                # Firmware from current production web
+make verify [IMAGE=build/.../firmware.img]
+make flash PORT=/dev/ttyACM0 [IMAGE=...] # Flash an existing verified snapshot
+make clean                              # Remove latest; keep timestamp snapshots
+make clean all                          # Remove latest and timestamp snapshots
+make test                               # Build and run all automated tests
+make test-web                           # Run frontend browser contracts
 ```
 
-Artifacts are collected under `build/`:
+`WEB_PROCESS=auto` minifies and gzips the built-in frontend, while preserving a
+user frontend as supplied. Set it explicitly to `minify-gzip` or `none` to
+override that behavior.
+
+Every complete firmware build creates an immutable Taipei-time snapshot and
+replaces `latest/` with an identical real copy:
 
 ```text
 build/
-├── web/         Processed gzip input embedded into firmware
-├── demo/        Static demo backed by a mock API
-└── esp-image/   Firmware, partition images, and hash manifest
+├── latest/
+│   ├── web-manifest.json
+│   ├── web/
+│   ├── binary/
+│   │   ├── manifest.json
+│   │   ├── bootloader.bin
+│   │   ├── partitions.bin
+│   │   ├── boot_app0.bin
+│   │   └── firmware.bin
+│   └── firmware.img
+└── 20260726_0428/
+    └── ...same structure as latest...
 ```
+
+`firmware.img` is a deterministic tar.gz package with a custom extension. It
+contains the manifest and four binary images at the archive root; there is no
+separate frontend binary because the processed web assets are compiled into
+`firmware.bin`. Persistent project compression is deliberately limited to
+gzip: frontend `.gz` assets and this gzip-compressed TAR package.
 
 ## Documentation
 

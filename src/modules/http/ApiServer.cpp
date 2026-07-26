@@ -400,9 +400,11 @@ bool ApiServer::sendEmbeddedAsset(AsyncWebServerRequest *request,
 
   AsyncWebServerResponse *response = request->beginResponse(
       200, asset->contentType, asset->bytes, asset->size);
-  response->addHeader("Content-Encoding", "gzip");
+  if (asset->contentEncoding != nullptr && asset->contentEncoding[0] != '\0') {
+    response->addHeader("Content-Encoding", asset->contentEncoding);
+    response->addHeader("Vary", "Accept-Encoding");
+  }
   response->addHeader("Cache-Control", "no-store");
-  response->addHeader("Vary", "Accept-Encoding");
   request->send(response);
   return true;
 }

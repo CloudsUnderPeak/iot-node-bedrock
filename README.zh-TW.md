@@ -49,8 +49,8 @@ IOT-Node-Bedrock 將這些共通需求整理成可重用的基石平台。你可
 靜態 Demo 使用假裝置資料，不需要 ESP32 即可體驗公開狀態頁、登入、Wi-Fi 掃描與各項設定流程。
 
 ```bash
-make build COMPONENT=demo
-python3 -m http.server 8000 --directory build/demo
+make demo WEB_PROCESS=none
+python3 -m http.server 8000 --directory build/latest/web
 ```
 
 開啟 [http://localhost:8000/](http://localhost:8000/)，並使用以下測試帳號進入 Settings：
@@ -85,31 +85,56 @@ make deploy PORT=/dev/ttyACM0
 
 這個 repository 同時是一個可直接 fork 的完整應用，以及可抽出的 ESP32 Wi-Fi foundation：
 
-- 想換外觀與品牌，可從 `data/` 內的網頁資源開始。
+- 修改本專案預設管理頁時，請編輯 `builtin-web/`。
+- 若要使用自己的前端，把可直接部署的完整靜態檔放進被忽略的
+  `user-web/`，再執行 `make build WEB=user`。預設 `WEB=auto` 會在
+  user frontend 有效時自動選用，否則使用內建前端。
 - 想加入產品功能，可沿用既有登入、設定與 REST API 基礎。
 - 想自動化管理，可直接串接 REST API，不必操作瀏覽器。
 
 常用開發命令：
 
 ```bash
-make build                       # 建立 release
-make test                        # 建立 release 並執行 native、工具與瀏覽器測試
-make test-web                    # 在 headless browser 執行前端契約測試
-make build COMPONENT=web         # 只建立供韌體內嵌的網頁產物
-make build COMPONENT=demo        # 只建立靜態 Demo
-make build COMPONENT=esp         # 只建立 ESP32 images
-make verify COMPONENT=release    # 驗證 release 產物
-make flash PORT=/dev/ttyACM0      # 燒錄已驗證的既有產物
+make build                              # 自動選擇前端並建立完整快照
+make build WEB=builtin                  # 內建前端加 firmware
+make build WEB=user                     # 使用者前端加 firmware
+make web [WEB=...] [WEB_PROCESS=...]    # 只處理前端
+make demo WEB_PROCESS=none              # 建立 build/latest/web 靜態 Demo
+make esp                                # 由目前正式 web 建立 firmware
+make verify [IMAGE=build/.../firmware.img]
+make flash PORT=/dev/ttyACM0 [IMAGE=...] # 燒錄已驗證的既有快照
+make clean                              # 移除 latest，保留時間戳快照
+make clean all                          # 移除 latest 與所有時間戳快照
+make test                               # 建置並執行全部自動化測試
+make test-web                           # 執行前端瀏覽器契約測試
 ```
 
-產物會集中在 `build/`：
+`WEB_PROCESS=auto` 對內建前端預設執行 minify 與 gzip，對使用者前端則
+保留原樣；也可明確指定 `minify-gzip` 或 `none` 覆寫。
+
+每次完整 firmware build 都會建立不可變的台北時間快照，並以內容完全
+相同的實體副本替換 `latest/`：
 
 ```text
 build/
-├── web/         供韌體內嵌的 gzip 正式網頁
-├── demo/        使用 mock API 的靜態 Demo
-└── esp-image/   firmware、partition images 與 hash manifest
+├── latest/
+│   ├── web-manifest.json
+│   ├── web/
+│   ├── binary/
+│   │   ├── manifest.json
+│   │   ├── bootloader.bin
+│   │   ├── partitions.bin
+│   │   ├── boot_app0.bin
+│   │   └── firmware.bin
+│   └── firmware.img
+└── 20260726_0428/
+    └── ...結構與 latest 相同...
 ```
+
+`firmware.img` 是使用自訂副檔名的 deterministic tar.gz，archive 根目錄
+只有 manifest 與四個 binary。前端已編譯進 `firmware.bin`，因此不會另外
+出現 frontend binary。專案持久產物的壓縮技術刻意只保留 gzip：前端
+`.gz` 與這個經 gzip 壓縮的 TAR package。
 
 ## 文件
 
