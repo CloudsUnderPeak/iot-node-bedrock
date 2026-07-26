@@ -64,7 +64,7 @@ def main() -> int:
     )
     build_parser.add_argument(
         "--web",
-        choices=("auto", "builtin", "user"),
+        choices=("auto", "builtin", "user", "none"),
         default="auto",
         help="Frontend source (default: auto).",
     )
@@ -104,23 +104,27 @@ def build_web(
 ) -> dict:
     source_name, source = select_source(web, target)
     resolved_processing = resolve_processing(processing, source_name)
-    validate_source_tree(source, source_name)
-    if source_name == "builtin":
-        verify_source_architecture(source)
-    if resolved_processing == "minify-gzip":
-        reject_precompressed_input(source)
+    if source is not None:
+        validate_source_tree(source, source_name)
+        if source_name == "builtin":
+            verify_source_architecture(source)
+        if resolved_processing == "minify-gzip":
+            reject_precompressed_input(source)
 
     BUILD_ROOT.mkdir(parents=True, exist_ok=True)
     stage_name = tempfile.mkdtemp(prefix=".web-stage-", dir=BUILD_ROOT)
     stage_root = Path(stage_name)
     stage_web = stage_root / "web"
     try:
-        copy_source(source, stage_web, source_name, target)
-        if source_name == "builtin" and target == "production":
-            remove_builtin_preview(stage_web)
-        if resolved_processing == "minify-gzip":
-            minify_files(stage_web)
-            gzip_output_files(stage_web)
+        if source is None:
+            stage_web.mkdir()
+        else:
+            copy_source(source, stage_web, source_name, target)
+            if source_name == "builtin" and target == "production":
+                remove_builtin_preview(stage_web)
+            if resolved_processing == "minify-gzip":
+                minify_files(stage_web)
+                gzip_output_files(stage_web)
 
         verify_output(stage_web, target, source_name, resolved_processing)
         manifest = create_web_manifest(
@@ -137,7 +141,12 @@ def build_web(
             shutil.rmtree(stage_root)
         raise
 
-    print(f"Web source: {source_name} ({display_path(source)})")
+    source_label = (
+        source_name
+        if source is None
+        else f"{source_name} ({display_path(source)})"
+    )
+    print(f"Web source: {source_label}")
     print(f"Web target: {target}")
     print(f"Web processing: {resolved_processing}")
     print(f"Web output: {display_path(WEB_OUTPUT)}")
@@ -146,13 +155,15 @@ def build_web(
     return manifest
 
 
-def select_source(web: str, target: str) -> tuple[str, Path]:
+def select_source(web: str, target: str) -> tuple[str, Path | None]:
     if target == "demo":
-        if web == "user":
+        if web in ("user", "none"):
             raise WebBuildError("demo target only supports WEB=builtin")
         require_valid_index(BUILTIN_SOURCE, "builtin-web")
         return "builtin", BUILTIN_SOURCE
 
+    if web == "none":
+        return "none", None
     if web == "builtin":
         require_valid_index(BUILTIN_SOURCE, "builtin-web")
         return "builtin", BUILTIN_SOURCE
@@ -175,6 +186,10 @@ def select_source(web: str, target: str) -> tuple[str, Path]:
 
 
 def resolve_processing(processing: str, source_name: str) -> str:
+    if source_name == "none":
+        if processing in ("auto", "none"):
+            return "none"
+        raise WebBuildError("WEB=none only supports WEB_PROCESS=none")
     if processing == "auto":
         return "minify-gzip" if source_name == "builtin" else "none"
     if processing not in ("minify-gzip", "none"):
@@ -302,6 +317,15 @@ def verify_output(
             raise WebBuildError(
                 f"web output contains a symbolic link: {display_path(path)}"
             )
+    if source_name == "none":
+        if target != "production":
+            raise WebBuildError("WEB=none only supports the production target")
+        if processing != "none":
+            raise WebBuildError("WEB=none only supports WEB_PROCESS=none")
+        if source_files(output):
+            raise WebBuildError("WEB=none output must not contain files")
+        return {}
+
     logical_paths = validate_logical_paths(output)
     if "index.html" not in logical_paths:
         raise WebBuildError("web output is missing logical index.html")
@@ -389,7 +413,7 @@ def read_logical_text(path: Path) -> str:
 
 def create_web_manifest(
     output: Path,
-    source: Path,
+    source: Path | None,
     source_name: str,
     processing: str,
     target: str,
@@ -406,7 +430,7 @@ def create_web_manifest(
         "web_sha256": tree_sha256(output),
         "generated_at": datetime.now(timezone.utc).isoformat(),
     }
-    if source_name == "user":
+    if source_name == "user" and source is not None:
         manifest["user_web_sha256"] = tree_sha256(source, ignore_gitignore=True)
     return manifest
 
@@ -424,7 +448,7 @@ def verify_published_web(expected_target: str | None = None) -> dict:
     processing = manifest.get("web_process")
     if target not in ("production", "demo"):
         raise WebBuildError("web manifest has an invalid target")
-    if source_name not in ("builtin", "user"):
+    if source_name not in ("builtin", "user", "none"):
         raise WebBuildError("web manifest has an invalid source")
     if processing not in ("minify-gzip", "none"):
         raise WebBuildError("web manifest has an invalid processing mode")

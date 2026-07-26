@@ -134,6 +134,29 @@ class WebBuildTest(unittest.TestCase):
         with self.assertRaisesRegex(web.WebBuildError, "has no index"):
             web.build_web()
 
+    def test_none_publishes_and_verifies_empty_production_output(self):
+        manifest = web.build_web("none")
+
+        self.assertEqual(manifest["web"], "none")
+        self.assertEqual(manifest["web_process"], "none")
+        self.assertEqual(manifest["file_count"], 0)
+        self.assertEqual(manifest["payload_bytes"], 0)
+        self.assertEqual(manifest["web_sha256"], web.tree_sha256(self.latest / "web"))
+        self.assertNotIn("user_web_sha256", manifest)
+        self.assertEqual(list((self.latest / "web").iterdir()), [])
+        self.assertEqual(web.verify_published_web("production"), manifest)
+
+    def test_none_rejects_processing_demo_and_output_files(self):
+        with self.assertRaisesRegex(web.WebBuildError, "only supports WEB_PROCESS=none"):
+            web.build_web("none", "minify-gzip")
+        with self.assertRaisesRegex(web.WebBuildError, "only supports WEB=builtin"):
+            web.build_web("none", "auto", "demo")
+
+        web.build_web("none")
+        (self.latest / "web/asset.js").write_text("unexpected", encoding="utf-8")
+        with self.assertRaisesRegex(web.WebBuildError, "must not contain files"):
+            web.verify_published_web()
+
     def test_raw_and_gzip_collision_is_rejected(self):
         (self.user / "index.html").write_text("<html></html>", encoding="utf-8")
         (self.user / "index.html.gz").write_bytes(

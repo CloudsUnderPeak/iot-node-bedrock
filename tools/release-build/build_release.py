@@ -191,26 +191,36 @@ def require_web_input() -> dict:
     validated_web_identity(manifest)
     if manifest.get("web_sha256") != tree_sha256(WEB_OUTPUT):
         raise ReleaseError("build/latest/web no longer matches web-manifest.json")
-    if not has_logical_index(WEB_OUTPUT):
+    if manifest.get("web") == "none":
+        if manifest.get("web_process") != "none" or any(
+            path.is_file() for path in WEB_OUTPUT.rglob("*")
+        ):
+            raise ReleaseError("WEB=none must use an empty unprocessed web output")
+    elif not has_logical_index(WEB_OUTPUT):
         raise ReleaseError("build/latest/web has no logical index.html")
     return manifest
 
 
-def validated_web_identity(manifest: dict) -> tuple[str, str]:
+def validated_web_identity(manifest: dict) -> tuple[str, str | None]:
     source = manifest.get("web")
     sha256_value = manifest.get("web_sha256")
-    if source not in ("builtin", "user"):
+    if source not in ("builtin", "user", "none"):
         raise ReleaseError("web manifest has an invalid source")
     if not isinstance(sha256_value, str) or not re.fullmatch(
         r"[0-9a-f]{64}", sha256_value
     ):
         raise ReleaseError("web manifest has an invalid SHA-256")
-    return source, sha256_value
+    return source, None if source == "none" else sha256_value
 
 
 def generate_embedded_web_header(web_manifest: dict) -> None:
     source, sha256_value = validated_web_identity(web_manifest)
-    records = embedded_web_records(WEB_OUTPUT)
+    if source == "none":
+        if any(path.is_file() for path in WEB_OUTPUT.rglob("*")):
+            raise ReleaseError("WEB=none must not generate embedded web assets")
+        records = []
+    else:
+        records = embedded_web_records(WEB_OUTPUT)
     lines = [
         "#pragma once",
         "",
@@ -219,7 +229,11 @@ def generate_embedded_web_header(web_manifest: dict) -> None:
         "namespace EmbeddedWebGenerated {",
         "",
         f'constexpr char kWebSource[] = "{source}";',
-        f'constexpr char kWebSha256[] = "{sha256_value}";',
+        (
+            "constexpr const char *kWebSha256 = nullptr;"
+            if sha256_value is None
+            else f'constexpr char kWebSha256[] = "{sha256_value}";'
+        ),
     ]
     payload_bytes = 0
     for index, record in enumerate(records):
@@ -237,17 +251,20 @@ def generate_embedded_web_header(web_manifest: dict) -> None:
             ]
         )
 
-    lines.extend(["", "const EmbeddedWebAsset kAssets[] = {"])
-    for record in records:
-        lines.append(
-            "    "
-            f'{{"{record["request_path"]}", "{record["content_type"]}", '
-            f'"{record["content_encoding"]}", {record["symbol"]}, '
-            f'{record["size"]}}},'
-        )
+    if records:
+        lines.extend(["", "const EmbeddedWebAsset kAssets[] = {"])
+        for record in records:
+            lines.append(
+                "    "
+                f'{{"{record["request_path"]}", "{record["content_type"]}", '
+                f'"{record["content_encoding"]}", {record["symbol"]}, '
+                f'{record["size"]}}},'
+            )
+        lines.append("};")
+    else:
+        lines.extend(["", "const EmbeddedWebAsset kAssets[1] = {};"])
     lines.extend(
         [
-            "};",
             f"constexpr size_t kAssetCount = {len(records)};",
             f"constexpr size_t kPayloadBytes = {payload_bytes};",
             "}  // namespace EmbeddedWebGenerated",
@@ -416,7 +433,9 @@ def collect_images(
         "app_available_size": (
             int(app_partition["size"]) - sources["firmware.bin"].stat().st_size
         ),
-        "frontend_delivery": "embedded",
+        "frontend_delivery": (
+            "none" if web_manifest["web"] == "none" else "embedded"
+        ),
         "frontend_file_count": web_manifest["file_count"],
         "frontend_payload_size": web_manifest["payload_bytes"],
         "web": web_manifest["web"],
@@ -579,12 +598,13 @@ def verify_manifest_metadata(
         raise ReleaseError("release web selection does not match web-manifest.json")
     if manifest.get("web_process") != web_manifest.get("web_process"):
         raise ReleaseError("release web processing does not match web-manifest.json")
+    source, _ = validated_web_identity(web_manifest)
     user_hash = web_manifest.get("user_web_sha256")
-    if web_manifest.get("web") == "user":
+    if source == "user":
         if not isinstance(user_hash, str) or manifest.get("user_web_sha256") != user_hash:
             raise ReleaseError("user web source hash does not match its manifests")
     elif "user_web_sha256" in web_manifest or "user_web_sha256" in manifest:
-        raise ReleaseError("builtin web manifest must not record a user source hash")
+        raise ReleaseError("non-user web manifest must not record a user source hash")
     web_hash = tree_sha256(web_root)
     if (
         web_manifest.get("web_sha256") != web_hash
@@ -600,8 +620,14 @@ def verify_manifest_metadata(
         or manifest.get("frontend_payload_size") != payload
     ):
         raise ReleaseError("snapshot web counts no longer match its manifests")
-    if not has_logical_index(web_root):
+    if source == "none":
+        if web_manifest.get("web_process") != "none" or files:
+            raise ReleaseError("WEB=none snapshot must contain an empty unprocessed web output")
+        frontend_delivery = "none"
+    elif not has_logical_index(web_root):
         raise ReleaseError("snapshot web has no logical index.html")
+    else:
+        frontend_delivery = "embedded"
 
     app_start = manifest.get("app_offset")
     app_size = manifest.get("app_size")
@@ -614,9 +640,9 @@ def verify_manifest_metadata(
         or firmware_size <= 0
         or firmware_size > app_size
         or manifest.get("app_available_size") != app_size - firmware_size
-        or manifest.get("frontend_delivery") != "embedded"
+        or manifest.get("frontend_delivery") != frontend_delivery
     ):
-        raise ReleaseError("release manifest has an invalid embedded application layout")
+        raise ReleaseError("release manifest has an invalid application layout")
     if (
         manifest.get("user_data_partition") != "userdata"
         or manifest.get("user_data_offset") != USER_DATA_OFFSET

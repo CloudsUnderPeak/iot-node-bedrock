@@ -29,7 +29,7 @@ Api::Response get(const FlashStorage &flashStorage,
 
   JsonObject app = data["app"].to<JsonObject>();
   app["partition_id"] = flash.app.partitionId;
-  app["frontend_bundled"] = true;
+  app["frontend_bundled"] = flash.app.frontendBundled;
   JsonObject appCapacity = app["capacity"].to<JsonObject>();
   appCapacity["total_bytes"] = flash.app.totalBytes;
   appCapacity["firmware_image_bytes"] = flash.app.imageBytes;

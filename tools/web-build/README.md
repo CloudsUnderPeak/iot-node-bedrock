@@ -1,8 +1,9 @@
 # Frontend build
 
-`build_web.py` is the only frontend output tool. It selects either the tracked
-`builtin-web/` console or a complete user-supplied static site under ignored
-`user-web/`, validates it, and atomically replaces:
+`build_web.py` is the only frontend output tool. It selects the tracked
+`builtin-web/` console, a complete user-supplied static site under ignored
+`user-web/`, or an explicit no-frontend production state; validates it; and
+atomically replaces:
 
 ```text
 build/latest/
@@ -20,22 +21,25 @@ snapshot.
   `index.html.gz` exists; otherwise use builtin web.
 - `WEB=builtin`: require and use `builtin-web/`.
 - `WEB=user`: require and use `user-web/`.
+- `WEB=none`: publish an empty production `web/` for API-only firmware.
 
 A nonempty `user-web/` without an index is an error. Raw and `.gz` files that
 map to the same logical URL are also rejected. User web may reference external
 resources; local references must exist. The tool does not run npm, Vite,
-React, or another application build.
+React, or another application build. `WEB=auto` never selects `none`.
 
 ## Processing
 
-- `WEB_PROCESS=auto` (default): builtin uses `minify-gzip`; user uses `none`.
+- `WEB_PROCESS=auto` (default): builtin uses `minify-gzip`; user and none use
+  `none`.
 - `WEB_PROCESS=minify-gzip`: minify raw HTML/CSS/JavaScript and
   deterministically gzip every file.
 - `WEB_PROCESS=none`: preserve raw or precompressed input.
 
 Precompressed input cannot be passed to `minify-gzip`. Production builtin
 output always removes the marked preview block and preview directory,
-regardless of processing mode.
+regardless of processing mode. `WEB=none` accepts only `auto` or `none`
+processing and only the production target.
 
 ## Commands
 
@@ -43,6 +47,7 @@ regardless of processing mode.
 make web
 make web WEB=builtin
 make web WEB=user
+make web WEB=none
 make web WEB=user WEB_PROCESS=minify-gzip
 make verify-web
 ```

@@ -29,13 +29,21 @@ Api::Request jsonRequest(JsonDocument &document, const char *json) {
 
 void testWebIdentityReportsOnlySourceAndSha256() {
   EmbeddedWebAssets assets;
-  const Api::Response response = WebEndpoints::get(assets);
+  Api::Response response = WebEndpoints::get(assets);
   expect(response.success && response.statusCode == 200 &&
              response.data.c_str() == std::string(
                  "{\"source\":\"builtin\",\"sha256\":"
                  "\"0123456789abcdef0123456789abcdef0123456789abcdef"
                  "0123456789abcdef\"}"),
          "web identity must expose only the selected source and embedded tree SHA-256");
+
+  assets.sourceValue = "none";
+  assets.sha256Value = nullptr;
+  response = WebEndpoints::get(assets);
+  expect(response.success && response.statusCode == 200 &&
+             response.data.c_str() ==
+                 std::string("{\"source\":\"none\",\"sha256\":null}"),
+         "firmware without a frontend must expose source none and a null SHA-256");
 }
 
 void testStorageReportsFlashAppAndUploadCapacity() {
@@ -86,6 +94,14 @@ void testStorageReportsFlashAppAndUploadCapacity() {
                  "\"limits\":{\"max_upload_bytes\":0,\"reserved_bytes\":65536,"
                  "\"allocation_unit_bytes\":4096,\"max_filename_bytes\":64}}}"),
          "an unavailable user partition must expose a zero upload limit without hiding flash layout");
+
+  flashStorage.frontendBundledValue = false;
+  flashStorage.frontendBytesValue = 0;
+  response = StorageEndpoints::get(flashStorage, userData);
+  expect(response.success &&
+             std::strstr(response.data.c_str(), "\"frontend_bundled\":false") != nullptr &&
+             std::strstr(response.data.c_str(), "\"frontend_payload_bytes\":0") != nullptr,
+         "firmware without a frontend must report no bundled frontend and zero payload");
 }
 
 void testUploadCapacityKeepsReserveAndAlignment() {

@@ -138,11 +138,11 @@ builtin-web/
 
 ## Firmware serving
 
-- `ApiServer` 從 app image 的 generated asset table 提供 `/`、`/index.html` 與 `/assets/...`。
-- `WEB=auto|builtin|user` 選擇來源；`auto` 在 `user-web/index.html` 或 `index.html.gz` 存在時選 user，空的 `user-web/` 選 builtin，若已有其他檔案卻沒有有效 index 則失敗。Raw 與 `.gz` 對應到同一 logical path 時必須拒絕。
-- `WEB_PROCESS=auto|minify-gzip|none` 控制處理；`auto` 對 builtin 使用 `minify-gzip`，對 user 使用 `none`。Builtin 與 user 都可明確覆寫；precompressed user input 只可用 `none`，指定 `minify-gzip` 時必須提供可安全處理的 raw HTML/CSS/JavaScript。
-- `tools/web-build/` 是唯一 frontend output tool。Production builtin 不論 processing mode 都移除 PREVIEW block 與 preview directory；demo 只接受 builtin 並保留 preview。完成驗證後以 private staging 原子替換 `build/latest/web/` 與 `web-manifest.json`。
-- `tools/release-build/` 只消費 `build/latest/` 內既有、已驗證且 target 為 production 的 web，產生 generated C++ asset header並編入 `firmware.bin`；demo 不得成為 embedded input。
+- `ApiServer` 從 app image 的 generated asset table 提供 `/`、`/index.html` 與 `/assets/...`。合法的無前端狀態不建立 asset；`/` 與 `/index.html` 回 404 `not_found`／`frontend not bundled`，其他靜態路徑維持一般 404。
+- `WEB=auto|builtin|user|none` 選擇來源；`auto` 在 `user-web/index.html` 或 `index.html.gz` 存在時選 user，空的 `user-web/` 選 builtin，若已有其他檔案卻沒有有效 index 則失敗。`auto` 不會選 none；只有明確 `WEB=none` 才建立 API-only firmware。Raw 與 `.gz` 對應到同一 logical path 時必須拒絕。
+- `WEB_PROCESS=auto|minify-gzip|none` 控制處理；`auto` 對 builtin 使用 `minify-gzip`，對 user／none 使用 `none`。Builtin 與 user 都可明確覆寫；none 只接受 `auto`／`none`。Precompressed user input 只可用 `none`，指定 `minify-gzip` 時必須提供可安全處理的 raw HTML/CSS/JavaScript。
+- `tools/web-build/` 是唯一 frontend output tool。Production builtin 不論 processing mode 都移除 PREVIEW block 與 preview directory；demo 只接受 builtin 並保留 preview；none 只接受 production，並發布空的 `build/latest/web/`。完成驗證後以 private staging 原子替換 `build/latest/web/` 與 `web-manifest.json`。
+- `tools/release-build/` 只消費 `build/latest/` 內既有、已驗證且 target 為 production 的 web。Builtin／user 產生 generated C++ asset table並編入 `firmware.bin`；none 產生 count／payload 為零的安全 sentinel 及 null runtime hash。Demo 不得成為 embedded input。
 - `ApiServer` 依 logical URL 查找 raw 或 `.gz` storage entry並依 logical 副檔名回 MIME type。只有 gzip entry 回 `Content-Encoding: gzip` 與 `Vary: Accept-Encoding`；raw entry不加 encoding。兩者都回 `Cache-Control: no-store`，`/` 對應 `/index.html`。
 - Builtin 所有 asset 使用相對 URL且不得依賴 CDN、remote font、remote icon、analytics 或其他外部資源。User frontend 允許外部資源；本地 asset 仍須存在，hash routing 可用但不提供 history fallback。
 - 動態 mDNS URL 是連回本機裝置的功能連結，不視為外部 dependency。

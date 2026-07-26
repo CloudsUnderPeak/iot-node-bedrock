@@ -35,15 +35,15 @@ Wi-Fi 設定以 REST API 為核心，內建網頁只是 REST client。同一套�
 - AP、setup 或 fallback AP active 時啟用 DNS wildcard captive portal，將 AP client 的 domain query 導向裝置 AP IP。
 - SoftAP DHCP 必須將裝置 AP IP 發布為 DNS server，並發布 captive portal URI，使同時存在其他上網介面的 client 仍有機會把 portal probe 送到裝置。
 - Captive redirect 只攔截由 AP 介面抵達的未知 GET；AP + STA 時不得將 STA LAN 的未知 GET 導向 AP IP。
-- 作業系統是否自動彈出 captive portal 屬於 client 行為，不作為唯一入口；使用者必須始終可直接開啟 AP IP 的 `/`。
+- 作業系統是否自動彈出 captive portal 屬於 client 行為，不作為唯一入口；一般 builtin／user frontend build 的使用者必須始終可直接開啟 AP IP 的 `/`。明確以 `WEB=none` 建置的 API-only firmware 不提供設定頁，captive portal 仍可導向 AP IP，但該頁回報 frontend 未包入。
 - 純 STA LAN mode 不得啟用 DNS wildcard captive portal。
 - mDNS 只在 STA connected 時啟用。
 
 ## 狀態查詢與 REST-first 操作
 
 - `GET /api/device`、`GET /api/web`、`GET /api/storage`、`GET /api/wifi` 與 `GET /api/auth` 公開；Wi-Fi scan／connect、auth session 與所有 user-file endpoint（包含 list／download）需要有效 Bearer token。
-- `GET /api/web` 只回報目前 app image 內嵌前端的 `builtin`／`user` 來源與實際輸出檔案樹 SHA-256，不公開 version、檔案數量、payload 大小或 user source hash。此 hash 用於對照 release manifest 與辨識 Web bundle 是否為預期版本，不代表整包 firmware image hash。
-- `GET /api/storage` 回報完整 flash partition、1984 KiB `app0` 的整包韌體／前端／剩餘容量、32 KiB `user_nvs`，以及獨立 `userdata` 的可上傳容量。前端是目前 app image 的一部分，不再占用獨立 filesystem partition。
+- `GET /api/web` 只回報目前 app image 的 Web 狀態：包入前端時為 `builtin`／`user` 來源與實際輸出檔案樹 SHA-256；明確以 `WEB=none` 建置時為 `source: "none"` 與 `sha256: null`。不公開 version、檔案數量、payload 大小或 user source hash。非 null hash 用於對照 release manifest 與辨識 Web bundle 是否為預期版本，不代表整包 firmware image hash。
+- `GET /api/storage` 回報完整 flash partition、1984 KiB `app0` 的整包韌體／前端／剩餘容量、32 KiB `user_nvs`，以及獨立 `userdata` 的可上傳容量。前端若存在就是目前 app image 的一部分，不占用獨立 filesystem partition；`WEB=none` 回報 `frontend_bundled: false` 與零 frontend payload。
 - `user.capacity.available_bytes` 必須等於 `user.limits.max_upload_bytes`，代表以當下狀態可接受的單一新檔 payload 上限。計算先保留 64 KiB，再向下對齊 4 KiB allocation unit；前端直接把這個數字呈現為可用空間，不加入模糊化的免責文字。
 - `userdata` 提供受保護的 file list、raw HTTP upload、raw HTTP download／single-range download 與 delete；公開檔名限制為 1–64 bytes ASCII，第一字元必須為英數，後續只允許英數、`.`、`_`、`-`，且不允許連續 `..`。
 - 上傳開始前必須以新鮮 capacity snapshot 驗證完整 `Content-Length`，超過當下 `max_upload_bytes` 就在寫入前拒絕。Upload 使用單一 internal temporary file、4 KiB bounded chunk、verified close 與 atomic rename；新檔成功回 `201`，替換成功回 `200`，任何失敗都不得截斷原正式檔案或公開 temporary file。
@@ -155,8 +155,9 @@ Wi-Fi 設定以 REST API 為核心，內建網頁只是 REST client。同一套�
 ## 可替換與地端運作
 
 - Firmware source 不手寫 HTML；本專案預設前端在 `builtin-web/`，使用者可直接提供 `user-web/` 靜態產物。Release build 依 `WEB`／`WEB_PROCESS` 選擇與處理後，把 raw 或 gzip 靜態資源編譯進 `app0`，與韌體一起燒錄。
+- `WEB=auto` 維持既有選擇：有效 `user-web/` 優先，空的 `user-web/` 使用 builtin；不會因使用者沒有提供前端而自動變成 API-only。只有明確指定 `WEB=none` 才建立不含任何前端的 firmware，所有 REST／serial API 仍可使用，但 `/` 與 `/index.html` 回 404 `not_found`／`frontend not bundled`。
 - 替換頁只需遵守 REST API contract，不得依賴 firmware 內部 class。
-- AP IP 上必須可使用內建網頁與 REST API；寫入 API 仍受 session 保護。
+- Builtin／user build 的 AP IP 上必須可使用設定頁與 REST API；`WEB=none` 的 AP IP 只提供 REST API。寫入 API 仍受 session 保護。
 - 裝置及內建頁面不得依賴 CDN、雲端帳號或外部網際網路才能完成設定。
 - 使用者檔案固定使用獨立的 `userdata` partition。一般韌體／內建網頁 release 不包含此 partition 的 image，也不得覆寫其位址範圍。
 - Wi-Fi、Hostname、管理員等使用者設定固定寫入尾端 32 KiB `user_nvs`。前端預設 `nvs` 仍由 ESP32 系統／PHY 使用，但本專案另以 `storage_meta` namespace 保存 `user_nvs_init`、`userdata_init` 與 `reset_pending`；reset API 不得 erase 預設 `nvs` partition。一般 release 不包含 `user_nvs` image，也不得覆寫其位址範圍。

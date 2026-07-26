@@ -13,6 +13,7 @@ struct FlashPartitionCapacity {
 
 struct AppImageCapacity {
   char partitionId[17] = "";
+  bool frontendBundled = false;
   size_t totalBytes = 0;
   size_t imageBytes = 0;
   size_t frontendBytes = 0;
@@ -32,6 +33,8 @@ struct FlashStorageSnapshot {
 class FlashStorage {
  public:
   bool readyValue = true;
+  bool frontendBundledValue = true;
+  size_t frontendBytesValue = 40000;
 
   bool ready() const { return readyValue; }
 
@@ -48,9 +51,10 @@ class FlashStorage {
     setPartition(value.partitions[4], "user_nvs", "data", "nvs", 4096000, 32768);
     setPartition(value.partitions[5], "coredump", "data", "coredump", 4128768, 65536);
     std::strcpy(value.app.partitionId, "app0");
+    value.app.frontendBundled = frontendBundledValue;
     value.app.totalBytes = 2031616;
     value.app.imageBytes = 1261568;
-    value.app.frontendBytes = 40000;
+    value.app.frontendBytes = frontendBytesValue;
     value.app.availableBytes = 770048;
     return value;
   }

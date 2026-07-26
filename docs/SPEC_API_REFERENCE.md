@@ -135,7 +135,7 @@ curl -H 'Authorization: Bearer <token>' \
 | `GET` | `/index.html` | 否 | 韌體內嵌管理頁。 |
 | `GET` | `/api/alive` | 否 | 基本 API 存活檢查。 |
 | `GET` | `/api/device` | 否 | 裝置與 runtime 資訊。 |
-| `GET` | `/api/web` | 否 | 目前內嵌 Web bundle 的來源與 SHA-256。 |
+| `GET` | `/api/web` | 否 | 目前 Web bundle 的來源與 SHA-256，或無前端狀態。 |
 | `GET` | `/api/wifi` | 否 | Wi-Fi runtime 狀態與可設定欄位。 |
 | `GET` | `/api/wifi/scan` | 是 | 掃描附近 AP；只回 RSSI 大於 `-75 dBm` 的網路，最多 20 筆、單一掃描工作且至少間隔 10 秒。 |
 | `POST` | `/api/wifi/connect` | 是 | 送出 SSID／password，非同步連線並在驗證成功後由 firmware 自動保存。 |
@@ -195,21 +195,35 @@ Captive portal detection endpoints 皆為 `GET`、不需登入，在 AP active �
 
 ### `GET /`
 
-從 app image 內嵌資產提供 `/index.html`，content type 為 `text/html`，response 使用 gzip content encoding。
+從 app image 內嵌資產提供 `/index.html`；content type 與 content encoding 依實際 raw／gzip build output 決定。
 
-失敗時：
+一般 frontend bundle 缺少 index 時：
 
 ```json
 {
   "success": false,
-  "data": {},
+  "data": {
+    "code": "not_found"
+  },
   "message": "index not found"
+}
+```
+
+明確以 `WEB=none` 建置時，`GET /` 與 `GET /index.html` 都回 HTTP 404：
+
+```json
+{
+  "success": false,
+  "data": {
+    "code": "not_found"
+  },
+  "message": "frontend not bundled"
 }
 ```
 
 ### `GET /assets/...`
 
-從 app image 內嵌資產提供 UI 的 CSS 與 JavaScript。前端結構記錄於 [SPEC_FRONTEND_TECHNICAL.md](SPEC_FRONTEND_TECHNICAL.md)。
+從 app image 內嵌資產提供 UI 的 CSS 與 JavaScript。`WEB=none` 沒有可匹配的資產，因此使用一般 404 行為。前端結構記錄於 [SPEC_FRONTEND_TECHNICAL.md](SPEC_FRONTEND_TECHNICAL.md)。
 
 ## Alive
 
@@ -255,7 +269,7 @@ Captive portal detection endpoints 皆為 `GET`、不需登入，在 AP active �
 
 ### `GET /api/web`
 
-公開、唯讀，不需要 Bearer token。回報目前 app image 實際內嵌的 Web bundle identity：
+公開、唯讀，不需要 Bearer token。回報目前 app image 的 Web bundle identity：
 
 ```json
 {
@@ -268,7 +282,22 @@ Captive portal detection endpoints 皆為 `GET`、不需登入，在 AP active �
 }
 ```
 
-`source` 只可能為 `builtin` 或 `user`。`sha256` 是 64 個小寫十六進位字元，對 build 完成後、實際編譯進 firmware 的完整 Web 輸出樹計算；它與同一 release snapshot 的 `web-manifest.json` 及 `binary/manifest.json` 中 `web_sha256` 相同。檔案相對路徑、檔案大小、檔案內容或 raw／gzip 輸出改變都會改變此值。
+`source` 可能為 `builtin`、`user` 或 `none`。Builtin／user 的 `sha256` 是 64 個小寫十六進位字元，對 build 完成後、實際編譯進 firmware 的完整 Web 輸出樹計算；它與同一 release snapshot 的 `web-manifest.json` 及 `binary/manifest.json` 中 `web_sha256` 相同。檔案相對路徑、檔案大小、檔案內容或 raw／gzip 輸出改變都會改變此值。
+
+明確以 `WEB=none` 建置時：
+
+```json
+{
+  "success": true,
+  "data": {
+    "source": "none",
+    "sha256": null
+  },
+  "message": "ok"
+}
+```
+
+此時 release snapshot 仍以內部 `web_sha256` 驗證空的 `web/` artifact，但裝置 API 使用 `null` 表示沒有可供辨識的 Web bundle。
 
 此 resource 不回傳 version、檔案數量、payload 大小或 `user_web_sha256`。它只能識別 Web bundle，不代表整包 firmware image hash。Serial adapter 可使用同一 contract：
 
@@ -846,7 +875,7 @@ Request body：
 }
 ```
 
-`flash.fixed_regions` 回報 partition table 以外仍占用 Flash 的固定區域；`bootloader_reserved_bytes` 是 bootloader 可使用的 `0x0000`–`0x8000` 範圍，不是當下 bootloader binary 的檔案大小。`flash.partitions[]` 是裝置目前實際 partition table 的公開摘要。位於 Flash 前段的預設 `nvs` 保存 ESP32 系統／PHY 資料及本專案獨立的 `storage_meta` 初始化／reset intent；尾端 32 KiB `user_nvs` 只保存可由 settings reset 整片清除的使用者設定。`app` 描述 running `app0`：`firmware_image_bytes` 是整包已燒錄韌體大小，已包含 `frontend_payload_bytes`，因此兩者不可相加；`available_bytes` 是 `0x10000`–`0x200000` app partition 尚可容納的 firmware build 大小。
+`flash.fixed_regions` 回報 partition table 以外仍占用 Flash 的固定區域；`bootloader_reserved_bytes` 是 bootloader 可使用的 `0x0000`–`0x8000` 範圍，不是當下 bootloader binary 的檔案大小。`flash.partitions[]` 是裝置目前實際 partition table 的公開摘要。位於 Flash 前段的預設 `nvs` 保存 ESP32 系統／PHY 資料及本專案獨立的 `storage_meta` 初始化／reset intent；尾端 32 KiB `user_nvs` 只保存可由 settings reset 整片清除的使用者設定。`app` 描述 running `app0`：`firmware_image_bytes` 是整包已燒錄韌體大小，已包含 `frontend_payload_bytes`，因此兩者不可相加；`available_bytes` 是 `0x10000`–`0x200000` app partition 尚可容納的 firmware build 大小。`WEB=none` 時 `frontend_bundled` 為 `false`、`frontend_payload_bytes` 為 `0`；builtin／user build 則為 `true` 與實際 embedded payload 大小。
 
 `user` 是 file API 使用的獨立 persistent partition。`user.capacity` 已經扣除 `limits.reserved_bytes` 並向下對齊 `limits.allocation_unit_bytes`。它保證 `total_bytes = used_bytes + available_bytes`，且 `available_bytes = limits.max_upload_bytes`；client 可直接將這個值解讀為當下可接受的單一新檔 payload 上限。掛載失敗時 user capacity 與 upload limit 都為 `0`。
 

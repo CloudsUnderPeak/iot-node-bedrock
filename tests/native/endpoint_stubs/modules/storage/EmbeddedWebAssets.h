@@ -8,4 +8,5 @@ class EmbeddedWebAssets {
 
   const char *source() const { return sourceValue; }
   const char *sha256() const { return sha256Value; }
+  bool bundled() const { return sourceValue[0] != 'n'; }
 };

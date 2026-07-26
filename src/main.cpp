@@ -198,7 +198,8 @@ void setup() {
                 static_cast<unsigned>(embeddedWebAssets.count()),
                 static_cast<unsigned>(embeddedWebAssets.payloadBytes()));
 
-  const Result flashStorageResult = flashStorage.begin(embeddedWebAssets.payloadBytes());
+  const Result flashStorageResult = flashStorage.begin(
+      embeddedWebAssets.payloadBytes(), embeddedWebAssets.bundled());
   flashStorageReady = flashStorageResult.ok();
   const FlashStorageSnapshot flashSnapshot = flashStorage.snapshot();
   Serial.printf("flash-layout: start: %s (%u), total=%u, app_capacity=%u, firmware_image=%u, frontend=%u, app_available=%u\n",

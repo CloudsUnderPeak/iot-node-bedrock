@@ -389,7 +389,11 @@ void ApiServer::sendApiResponse(AsyncWebServerRequest *request, const Api::Respo
 
 void ApiServer::handleIndex(AsyncWebServerRequest *request) {
   if (!sendEmbeddedAsset(request, "/index.html")) {
-    HttpResponse::send(request, Api::error(404, "{\"code\":\"not_found\"}", "index not found"));
+    const char *message = assets_->bundled()
+                              ? "index not found"
+                              : "frontend not bundled";
+    HttpResponse::send(
+        request, Api::error(404, "{\"code\":\"not_found\"}", message));
   }
 }
 

@@ -48,8 +48,9 @@ void copyPartition(const esp_partition_t &source,
 }
 }  // namespace
 
-Result FlashStorage::begin(size_t frontendBytes) {
+Result FlashStorage::begin(size_t frontendBytes, bool frontendBundled) {
   frontendBytes_ = frontendBytes;
+  frontendBundled_ = frontendBundled;
   const esp_partition_t *running = esp_ota_get_running_partition();
   ready_ = running != nullptr &&
            strcmp(running->label, "app0") == 0 &&
@@ -81,6 +82,7 @@ FlashStorageSnapshot FlashStorage::snapshot() const {
   if (!ready_ || running == nullptr) return value;
   strlcpy(value.app.partitionId, running->label,
           sizeof(value.app.partitionId));
+  value.app.frontendBundled = frontendBundled_;
   value.app.totalBytes = running->size;
   value.app.imageBytes = ESP.getSketchSize();
   value.app.frontendBytes = frontendBytes_;

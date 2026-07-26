@@ -158,11 +158,12 @@ if "DEMO_TOOL" in makefile:
     raise SystemExit(1)
 for required in (
     'choices=("production", "demo")',
-    'choices=("auto", "builtin", "user")',
+    'choices=("auto", "builtin", "user", "none")',
     'choices=("auto", "minify-gzip", "none")',
     "def select_source(",
     "def publish_latest(",
     "user_web_sha256",
+    'return "none", None',
 ):
     if required not in web_tool:
         print(f"Web build tool is missing selected frontend support: {required}", file=sys.stderr)
@@ -184,6 +185,7 @@ for required in (
     "$(WEB_TOOL) build",
     "$(WEB_TOOL) verify",
     "$(RELEASE_TOOL) build",
+    "WEB=none",
 ):
     if required not in makefile:
         print(f"Makefile is missing split build orchestration: {required}", file=sys.stderr)
@@ -391,7 +393,8 @@ for required in (
 release_builder = (project / "tools/release-build/build_release.py").read_text()
 for required in (
     "generate_embedded_web_header(web_manifest)",
-    '"frontend_delivery": "embedded"',
+    '"frontend_delivery"',
+    '"none" if web_manifest["web"] == "none" else "embedded"',
     '"app_available_size"',
     "APP_SIZE = 0x1F0000",
     "USER_DATA_SIZE = 0x1E8000",
@@ -402,10 +405,15 @@ for required in (
     "release image would overwrite user data",
     "release image would overwrite user settings",
     "release must not contain a standalone frontend filesystem",
+    "WEB=none snapshot must contain an empty unprocessed web output",
 ):
     if required not in release_builder:
         print(f"Release builder does not protect user data: {required}", file=sys.stderr)
         raise SystemExit(1)
+
+if '"frontend not bundled"' not in server or "assets_->bundled()" not in server:
+    print("HTTP static adapter does not distinguish firmware without a frontend", file=sys.stderr)
+    raise SystemExit(1)
 
 user_storage_header = (project / "src/modules/storage/UserDataStorage.h").read_text()
 for required in (

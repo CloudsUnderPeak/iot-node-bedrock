@@ -14,6 +14,7 @@ struct FlashPartitionCapacity {
 
 struct AppImageCapacity {
   char partitionId[17] = "";
+  bool frontendBundled = false;
   size_t totalBytes = 0;
   size_t imageBytes = 0;
   size_t frontendBytes = 0;
@@ -34,11 +35,12 @@ struct FlashStorageSnapshot {
 // Reports the flashed partition table and current app-image usage.
 class FlashStorage {
  public:
-  Result begin(size_t frontendBytes);
+  Result begin(size_t frontendBytes, bool frontendBundled);
   bool ready() const;
   FlashStorageSnapshot snapshot() const;
 
  private:
   size_t frontendBytes_ = 0;
+  bool frontendBundled_ = false;
   bool ready_ = false;
 };

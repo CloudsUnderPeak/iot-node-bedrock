@@ -17,6 +17,7 @@ class EmbeddedWebAssets {
  public:
   Result begin();
   bool ready() const;
+  bool bundled() const;
   const EmbeddedWebAsset *find(const char *path) const;
   size_t count() const;
   size_t payloadBytes() const;

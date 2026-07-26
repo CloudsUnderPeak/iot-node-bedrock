@@ -1,8 +1,9 @@
 # ESP32 release build
 
 `build_release.py` consumes an already verified production
-`build/latest/web/`, compiles its raw or gzip assets into `firmware.bin`, and
-creates a complete immutable snapshot.
+`build/latest/web/`, compiles selected raw or gzip assets into `firmware.bin`,
+and creates a complete immutable snapshot. An explicit `WEB=none` input
+generates a safe zero-count asset table instead.
 
 ```text
 build/
@@ -29,6 +30,12 @@ order, with deterministic member metadata. It does not contain a `binary/`
 directory, frontend filesystem image, user partition image, outer archive,
 flasher, README, signature, or padded factory image.
 
+For `WEB=none`, the snapshot retains an empty `web/` directory so every
+snapshot has the same shape. Both manifests record source/process/delivery as
+`none`, zero files, zero frontend payload, and the empty-tree hash used for
+artifact verification. The runtime `/api/web` response intentionally reports
+`sha256: null` because no Web bundle exists.
+
 Persistent project compression is limited to gzip. Frontend precompression
 uses `.gz`, while firmware packaging uses gzip around a TAR container. Do not
 add ZIP, Brotli, zstd, xz, bzip2, or another outer compressed package.
@@ -37,6 +44,8 @@ add ZIP, Brotli, zstd, xz, bzip2, or another outer compressed package.
 
 ```bash
 make esp
+make build WEB=none
+make deploy WEB=none PORT=/dev/ttyACM0
 make verify
 make verify IMAGE=build/20260726_0428/firmware.img
 make flash PORT=/dev/ttyACM0

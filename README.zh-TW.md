@@ -89,6 +89,8 @@ make deploy PORT=/dev/ttyACM0
 - 若要使用自己的前端，把可直接部署的完整靜態檔放進被忽略的
   `user-web/`，再執行 `make build WEB=user`。預設 `WEB=auto` 會在
   user frontend 有效時自動選用，否則使用內建前端。
+- 若要建立只提供 API 的 firmware，明確執行 `make build WEB=none`；
+  REST 與 serial API 仍可使用，但不提供設定頁。
 - 想加入產品功能，可沿用既有登入、設定與 REST API 基礎。
 - 想自動化管理，可直接串接 REST API，不必操作瀏覽器。
 
@@ -98,6 +100,8 @@ make deploy PORT=/dev/ttyACM0
 make build                              # 自動選擇前端並建立完整快照
 make build WEB=builtin                  # 內建前端加 firmware
 make build WEB=user                     # 使用者前端加 firmware
+make build WEB=none                     # 不含任何前端的 firmware
+make deploy WEB=none PORT=/dev/ttyACM0  # 建置、驗證並燒錄 API-only firmware
 make web [WEB=...] [WEB_PROCESS=...]    # 只處理前端
 make demo WEB_PROCESS=none              # 建立 build/latest/web 靜態 Demo
 make esp                                # 由目前正式 web 建立 firmware
@@ -110,7 +114,8 @@ make test-web                           # 執行前端瀏覽器契約測試
 ```
 
 `WEB_PROCESS=auto` 對內建前端預設執行 minify 與 gzip，對使用者前端則
-保留原樣；也可明確指定 `minify-gzip` 或 `none` 覆寫。
+保留原樣，`WEB=none` 不做處理；支援前端的 build 也可明確指定
+`minify-gzip` 或 `none` 覆寫。`WEB=auto` 永遠不會自動選擇無前端模式。
 
 每次完整 firmware build 都會建立不可變的台北時間快照，並以內容完全
 相同的實體副本替換 `latest/`：
@@ -132,9 +137,10 @@ build/
 ```
 
 `firmware.img` 是使用自訂副檔名的 deterministic tar.gz，archive 根目錄
-只有 manifest 與四個 binary。前端已編譯進 `firmware.bin`，因此不會另外
-出現 frontend binary。專案持久產物的壓縮技術刻意只保留 gzip：前端
-`.gz` 與這個經 gzip 壓縮的 TAR package。
+只有 manifest 與四個 binary。所選前端會編譯進 `firmware.bin`，因此
+不會另外出現 frontend binary；`WEB=none` snapshot 仍保留空的 `web/`
+目錄，並在 manifests 記錄無前端狀態。專案持久產物的壓縮技術刻意只
+保留 gzip：前端 `.gz` 與這個經 gzip 壓縮的 TAR package。
 
 ## 文件
 

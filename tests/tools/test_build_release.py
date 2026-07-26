@@ -140,6 +140,40 @@ class ReleaseBuildTest(unittest.TestCase):
         release.write_json(binary / "manifest.json", manifest)
         release.create_firmware_package(binary, snapshot / "firmware.img")
 
+    def convert_snapshot_to_none(self, snapshot: Path) -> None:
+        web_root = snapshot / "web"
+        for path in web_root.iterdir():
+            path.unlink()
+        web_manifest_path = snapshot / "web-manifest.json"
+        web_manifest = json.loads(web_manifest_path.read_text(encoding="utf-8"))
+        web_manifest.update(
+            {
+                "web": "none",
+                "web_process": "none",
+                "file_count": 0,
+                "payload_bytes": 0,
+                "web_sha256": release.tree_sha256(web_root),
+            }
+        )
+        web_manifest.pop("user_web_sha256", None)
+        release.write_json(web_manifest_path, web_manifest)
+
+        manifest = json.loads(
+            (snapshot / "binary/manifest.json").read_text(encoding="utf-8")
+        )
+        manifest.update(
+            {
+                "frontend_delivery": "none",
+                "frontend_file_count": 0,
+                "frontend_payload_size": 0,
+                "web": "none",
+                "web_process": "none",
+                "web_sha256": web_manifest["web_sha256"],
+            }
+        )
+        manifest.pop("user_web_sha256", None)
+        self.rewrite_manifest(snapshot, manifest)
+
     def test_partition_csv_parsing_and_alignment(self):
         path = self.root / "partitions.csv"
         path.write_text(
@@ -206,6 +240,17 @@ class ReleaseBuildTest(unittest.TestCase):
                 {"web": "builtin", "web_sha256": "not-a-hash"}
             )
 
+        (web_root / "index.html").unlink()
+        release.generate_embedded_web_header(
+            {"web": "none", "web_sha256": release.tree_sha256(web_root)}
+        )
+        generated = release.EMBEDDED_WEB_HEADER.read_text(encoding="utf-8")
+        self.assertIn('constexpr char kWebSource[] = "none";', generated)
+        self.assertIn("constexpr const char *kWebSha256 = nullptr;", generated)
+        self.assertIn("const EmbeddedWebAsset kAssets[1] = {};", generated)
+        self.assertIn("constexpr size_t kAssetCount = 0;", generated)
+        self.assertIn("constexpr size_t kPayloadBytes = 0;", generated)
+
     def test_firmware_package_is_flat_and_matches_binary(self):
         snapshot = self.write_valid_snapshot()
 
@@ -265,6 +310,35 @@ class ReleaseBuildTest(unittest.TestCase):
                 )
             archive.add(extra, arcname="binary/extra.bin", recursive=False)
         with self.assertRaisesRegex(release.ReleaseError, "flat"):
+            release.verify_snapshot(snapshot, snapshot / "firmware.img")
+
+    def test_none_snapshot_is_verified_and_rejects_assets(self):
+        snapshot = self.write_valid_snapshot()
+        self.convert_snapshot_to_none(snapshot)
+
+        manifest = release.verify_snapshot(snapshot, snapshot / "firmware.img")
+        self.assertEqual(manifest["web"], "none")
+        self.assertEqual(manifest["frontend_delivery"], "none")
+        self.assertEqual(manifest["frontend_file_count"], 0)
+        self.assertEqual(manifest["frontend_payload_size"], 0)
+
+        web_root = snapshot / "web"
+        (web_root / "unexpected.js").write_text("asset", encoding="utf-8")
+        web_manifest_path = snapshot / "web-manifest.json"
+        web_manifest = json.loads(web_manifest_path.read_text(encoding="utf-8"))
+        web_manifest["file_count"] = 1
+        web_manifest["payload_bytes"] = 5
+        web_manifest["web_sha256"] = release.tree_sha256(web_root)
+        release.write_json(web_manifest_path, web_manifest)
+        binary_manifest = json.loads(
+            (snapshot / "binary/manifest.json").read_text(encoding="utf-8")
+        )
+        binary_manifest["frontend_file_count"] = 1
+        binary_manifest["frontend_payload_size"] = 5
+        binary_manifest["web_sha256"] = web_manifest["web_sha256"]
+        self.rewrite_manifest(snapshot, binary_manifest)
+
+        with self.assertRaisesRegex(release.ReleaseError, "WEB=none"):
             release.verify_snapshot(snapshot, snapshot / "firmware.img")
 
     def test_overlap_and_user_partition_images_are_rejected(self):

@@ -89,6 +89,8 @@ This repository is both a complete application you can fork and a reusable ESP32
 - Put a complete, directly deployable frontend in ignored `user-web/`, then run
   `make build WEB=user`. With the default `WEB=auto`, a valid user frontend is
   selected automatically; otherwise the built-in console is used.
+- For API-only firmware, explicitly run `make build WEB=none`. This keeps all
+  REST and serial APIs but does not serve a setup page.
 - Build product features on top of the existing authentication, configuration, and REST API foundation.
 - Connect directly to the REST API for automated management without a browser.
 
@@ -98,6 +100,8 @@ Common development commands:
 make build                              # Auto-select web and build a full snapshot
 make build WEB=builtin                  # Built-in frontend plus firmware
 make build WEB=user                     # User frontend plus firmware
+make build WEB=none                     # Firmware without any frontend
+make deploy WEB=none PORT=/dev/ttyACM0  # Build, verify, and flash API-only firmware
 make web [WEB=...] [WEB_PROCESS=...]    # Process frontend only
 make demo WEB_PROCESS=none              # Static mock demo under build/latest/web
 make esp                                # Firmware from current production web
@@ -110,8 +114,9 @@ make test-web                           # Run frontend browser contracts
 ```
 
 `WEB_PROCESS=auto` minifies and gzips the built-in frontend, while preserving a
-user frontend as supplied. Set it explicitly to `minify-gzip` or `none` to
-override that behavior.
+user frontend as supplied and selecting no processing for `WEB=none`. Set it
+explicitly to `minify-gzip` or `none` to override supported frontend builds.
+`WEB=auto` never selects the no-frontend mode.
 
 Every complete firmware build creates an immutable Taipei-time snapshot and
 replaces `latest/` with an identical real copy:
@@ -134,9 +139,11 @@ build/
 
 `firmware.img` is a deterministic tar.gz package with a custom extension. It
 contains the manifest and four binary images at the archive root; there is no
-separate frontend binary because the processed web assets are compiled into
-`firmware.bin`. Persistent project compression is deliberately limited to
-gzip: frontend `.gz` assets and this gzip-compressed TAR package.
+separate frontend binary because selected web assets are compiled into
+`firmware.bin`. A `WEB=none` snapshot keeps an empty `web/` directory and
+records the no-frontend state in its manifests. Persistent project compression
+is deliberately limited to gzip: frontend `.gz` assets and this gzip-compressed
+TAR package.
 
 ## Documentation
 
