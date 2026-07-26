@@ -129,7 +129,11 @@ Api::Response WifiEndpoints::update(const Api::Request &request) {
   if (!saveResult.ok()) {
     return Api::problem(Api::statusFor(saveResult.code), "storage_error", saveResult.message);
   }
-  runtime_->scheduleWifiApply(100);
+  if (current.apPasswordEnabled != updated.apPasswordEnabled) {
+    runtime_->scheduleSystemReset(300);
+  } else {
+    runtime_->scheduleWifiApply(100);
+  }
   return Api::ok("{}", "wifi updated");
 }
 

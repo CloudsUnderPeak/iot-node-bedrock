@@ -66,6 +66,7 @@ Wi-Fi 設定以 REST API 為核心，內建網頁只是 REST client。同一套�
 - 裝置只在 runtime 保存目前有效 token；token 不做時間到期，重開機後失效。
 - 同一時間只承認最後一次登入取得的 token；後登入會使前一個 token 失效。
 - 修改 admin password 後，後續登入必須使用新密碼。
+- AP password 已啟用時修改 admin password，response 完成後必須立即重啟裝置，使 SoftAP 從 boot path 使用新 credential；該次重啟同時使 runtime token 失效。AP password 未啟用時只需持久化新密碼並撤銷目前 session，不重啟 Wi-Fi 或裝置。
 - 登出必須由受保護 API 撤銷裝置 runtime token，不能只清除 browser storage。
 - 除 login、credential verify 等明確例外外，所有 `POST`、`PUT`、`DELETE` 預設需要有效 Bearer token。新增例外必須同步寫入本文件與 API reference。
 
@@ -127,6 +128,7 @@ Wi-Fi 設定以 REST API 為核心，內建網頁只是 REST client。同一套�
 - 未支援的 AP channel、自訂 DHCP range、hidden SSID 等能力不得宣稱已套用。
 - `POST /api/wifi/reconnect` 用於重新套用目前持久化設定。
 - Wi-Fi 設定更新必須先完成完整 request、型別、欄位與跨欄位驗證；全部通過後才原子性持久化並套用，不允許 partial success。
+- 一般 Wi-Fi mode、SSID、IP 與 fallback 變更在 response 後立即套用 runtime，不要求整機重啟；AP password enabled/disabled 改變 AP 認證邊界，持久化成功與 response 完成後必須立即重啟裝置。AP→STA／AP + STA safe transition 仍先完成 candidate 驗證，再由既有 final apply 套用 AP 認證，不得以提前 reboot 破壞 management AP。
 - STA 後續斷線時必須更新 runtime state；fallback 開啟時啟用 AP，重新連線後依 configured mode 決定關閉或保留 AP。
 
 ## System 行為
@@ -137,6 +139,7 @@ Wi-Fi 設定以 REST API 為核心，內建網頁只是 REST client。同一套�
 - factory reset 需要有效管理 session。
 - reset 清除使用者設定並完成 response 後立即重新啟動；重啟後回到預設 AP setup，不得因缺少 STA credential 而失聯。
 - 完整 factory reset 清除整個 `user_nvs` 並格式化 `userdata`；settings reset 只清除整個 `user_nvs`，data reset 只格式化 `userdata`。三種 reset 都在 response 完成後重啟，且只由使用者明確選擇的 scope 執行破壞性操作。
+- 已排程的 reset/restart 優先於 Wi-Fi apply、candidate commit 與 rollback，不能因同時存在的網路 action 延後第一次可執行的重啟時機。
 - 不 migration 舊 config blob、舊 schema 或舊 key layout；遇到不支援或損壞的 current slot 時，boot 使用 recovery defaults 保持 AP 可達，且不自動覆寫該資料。Boot log、heartbeat 與 device API 必須以不含敏感資料的狀態區分 persisted config、首次建立 factory defaults 與 recovery defaults。無產品用途的 boot counter 不持久化，避免每次開機寫 flash。
 
 ## Serial console 行為

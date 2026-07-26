@@ -137,6 +137,7 @@ window.messages['zh-Hant'] = {
   signInFailed: '登入失敗，請再試一次。',
   passwordsDoNotMatch: '兩次密碼不一致。',
   passwordChanged: '密碼已修改，請重新登入。',
+  passwordChangedRestarting: '密碼已修改，裝置正在重新啟動；請稍後重新登入。',
   savingWifi: '正在儲存 Wi-Fi…',
   wifiVerifying: '正在保留目前裝置 AP 的同時測試 STA 連線…',
   wifiRollbackComplete: 'STA 驗證失敗，已還原先前的 Wi-Fi 設定與裝置 AP。',

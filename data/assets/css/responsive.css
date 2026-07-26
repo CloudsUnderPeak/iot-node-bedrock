@@ -61,9 +61,11 @@
     padding-bottom: 180px;
   }
   .save-dock {
-    right: 18px;
+    right: 0;
     bottom: 86px;
-    left: 18px;
+    left: 0;
+    padding-right: 18px;
+    padding-left: 18px;
   }
   .endpoint-columns {
     grid-template-columns: 1fr 1fr 1.2fr;
@@ -318,11 +320,15 @@
     border-left: 0;
   }
   .save-dock {
-    right: 14px;
+    right: 0;
     bottom: 86px;
-    left: 14px;
-    padding-left: 13px;
+    left: 0;
+    padding-right: 14px;
+    padding-left: 14px;
+  }
+  .save-dock-inner {
     padding-right: 13px;
+    padding-left: 13px;
   }
   .save-dock .button {
     min-width: 125px;
@@ -422,7 +428,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .save-dock>span {
+  .save-dock-inner>span {
     display: none;
   }
   .save-dock .button {

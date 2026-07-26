@@ -97,7 +97,7 @@ Api::Response AuthEndpoints::updatePassword(const Api::Request &request) {
 
   authService_->invalidateSession();
   if (updated.apPasswordEnabled) {
-    runtime_->scheduleWifiApply(100);
+    runtime_->scheduleSystemReset(300);
   }
   return Api::ok("{\"session\":\"invalidated\"}", "admin password updated");
 }

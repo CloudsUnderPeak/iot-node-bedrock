@@ -224,6 +224,39 @@
     formSync: 'force'
   });
 
+  const formRect = document.getElementById('wifiForm').getBoundingClientRect();
+  const dockRect = document.querySelector('.save-dock-inner').getBoundingClientRect();
+  assert(
+    Math.abs(formRect.left - dockRect.left) <= 1
+      && Math.abs(formRect.right - dockRect.right) <= 1,
+    'fixed Wi-Fi save dock does not align with the form content width'
+  );
+
+  const apProtection = document.getElementById('apPasswordEnabled');
+  apProtection.checked = true;
+  apProtection.dispatchEvent(new Event('change', { bubbles: true }));
+  submit(document.getElementById('wifiForm'));
+  await waitFor(
+    () => state.activePage === 'network' && !state.token,
+    'AP protection change did not enter the restart flow'
+  );
+  await delay(500);
+  assert(!(await verifySession()), 'AP protection restart did not invalidate the session');
+
+  document.querySelector('[data-page="settings"]').click();
+  await waitFor(
+    () => !document.getElementById('loginDialog').hidden,
+    'login did not reopen after AP protection restart'
+  );
+  document.getElementById('loginPassword').value = 'password';
+  submit(document.getElementById('loginForm'));
+  await waitFor(() => state.activePage === 'settings', 'login after AP protection restart failed');
+  await delay(800);
+  await refreshResources(['wifi'], {
+    showFeedback: false,
+    formSync: 'force'
+  });
+
   const staMode = document.querySelector('input[name="wifiMode"][value="sta"]');
   staMode.checked = true;
   staMode.dispatchEvent(new Event('change', { bubbles: true }));
@@ -275,15 +308,25 @@
   wifiFormBusy = false;
   resources.wifi.connectionStatus = originalConnectionStatus;
   updateWifiSaveAvailability();
+  assert(
+    !document.getElementById('wifiSaveButton').disabled,
+    `Wi-Fi save became disabled after stale-response protection: ${
+      document.getElementById('wifiSaveState').textContent
+    }`
+  );
 
   submit(document.getElementById('wifiForm'));
   await waitFor(
     () => !wifiFormBusy,
-    'safe Wi-Fi transition did not reach terminal connected state'
+    `safe Wi-Fi transition did not reach terminal connected state: ${
+      document.getElementById('wifiSaveState').textContent
+    }`
   );
   assert(
     JSON.parse(wifiFormBaseline).mode === 'sta',
-    'safe transition did not commit the submitted Wi-Fi baseline'
+    `safe transition did not commit the submitted Wi-Fi baseline: ${wifiFormBaseline}; ${
+      document.getElementById('wifiSaveState').textContent
+    }`
   );
 
   result.textContent = 'PASS';

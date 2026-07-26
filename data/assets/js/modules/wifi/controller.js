@@ -173,6 +173,8 @@ async function saveWifi(event) {
   const payload = wifiPayloadFromForm();
   const submittedFormValue = JSON.stringify(payload);
   const previousAp = state.wifi && state.wifi.interfaces ? state.wifi.interfaces.ap : {};
+  const apProtectionChanged = Boolean(previousAp.password_enabled)
+    !== Boolean(payload.interfaces.ap.password_enabled);
   const apChanged = comparableApSettings(previousAp) !== comparableApSettings(payload.interfaces.ap);
   const generation = ++wifiStatusPollGeneration;
   try {
@@ -187,6 +189,12 @@ async function saveWifi(event) {
     invalidateResourceRequests('wifi');
     wifiFormBusy = false;
     acceptSavedWifiForm(submittedFormValue);
+    if (apProtectionChanged) {
+      setToken('');
+      DeviceConsole.app.router.navigate('network');
+      setNotice(t('restarting'));
+      return;
+    }
     setNotice(t('wifiSavedReconnect'));
     if ($('wifiSaveState')) setText('wifiSaveState', t('wifiSavedReconnect'));
     showWifiRecovery('wifiReconnectHelp');

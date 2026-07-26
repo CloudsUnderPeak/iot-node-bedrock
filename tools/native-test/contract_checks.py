@@ -88,10 +88,24 @@ if "WiFi." in wifi_manager or "millis()" in wifi_manager:
 if "request->client()->localIP() == status.apIp" not in server:
     print("Captive redirect must be limited to requests arriving on the AP interface", file=sys.stderr)
     raise SystemExit(1)
+embedded_assets = server[
+    server.index("bool ApiServer::sendEmbeddedAsset") :
+    server.index("void ApiServer::handleCaptivePortal")
+]
+if 'response->addHeader("Cache-Control", "no-store")' not in embedded_assets or "max-age" in embedded_assets:
+    print("Embedded frontend assets must not reuse stale CSS or JavaScript across firmware updates", file=sys.stderr)
+    raise SystemExit(1)
 
 scheduler = (project / "src/modules/runtime/RuntimeActionScheduler.cpp").read_text()
 if "xQueue" in scheduler or "command queue is full" in scheduler:
     print("Runtime actions must coalesce instead of using a fallible FIFO", file=sys.stderr)
+    raise SystemExit(1)
+scheduler_poll = scheduler[
+    scheduler.index("void RuntimeActionScheduler::poll") :
+    scheduler.index("bool RuntimeActionScheduler::ready")
+]
+if not scheduler_poll.index("applyPendingSystemReset") < scheduler_poll.index("rollbackFailedWifiTransition") < scheduler_poll.index("commitVerifiedWifiConnection") < scheduler_poll.index("applyPendingWifi"):
+    print("A due system restart must run before Wi-Fi transition or apply work", file=sys.stderr)
     raise SystemExit(1)
 for required in ("commitVerifiedWifiConnection", "prepareTestCommit", "configService_->updateWifi", "finishTestCommit"):
     if required not in scheduler:
@@ -100,8 +114,8 @@ for required in ("commitVerifiedWifiConnection", "prepareTestCommit", "configSer
 
 wifi_endpoints = (project / "src/api/wifi/WifiEndpoints.cpp").read_text()
 wifi_update = wifi_endpoints[ wifi_endpoints.index("Api::Response WifiEndpoints::update") : wifi_endpoints.index("Api::Response WifiEndpoints::reconnect") ]
-if not wifi_update.index("runtime_->ready()") < wifi_update.index("configService_->updateWifi") < wifi_update.index("scheduleWifiApply"):
-    print("Wi-Fi update must preflight runtime before commit and schedule after commit", file=sys.stderr)
+if not wifi_update.index("runtime_->ready()") < wifi_update.index("configService_->updateWifi") < wifi_update.index("scheduleSystemReset") < wifi_update.index("scheduleWifiApply"):
+    print("Wi-Fi update must preflight runtime, commit, then restart for AP protection or apply other changes", file=sys.stderr)
     raise SystemExit(1)
 
 system_endpoints = (project / "src/api/system/SystemEndpoints.cpp").read_text()
@@ -113,8 +127,8 @@ if not system_update.index("runtime_->ready()") < system_update.index("configSer
 
 auth_endpoints = (project / "src/api/auth/AuthEndpoints.cpp").read_text()
 password_update = auth_endpoints[auth_endpoints.index("Api::Response AuthEndpoints::updatePassword") :]
-if not password_update.index("runtime_->ready()") < password_update.index("configService_->updateAdminPassword") < password_update.index("invalidateSession") < password_update.index("scheduleWifiApply"):
-    print("Password update must preflight AP apply before commit and invalidate after commit", file=sys.stderr)
+if not password_update.index("runtime_->ready()") < password_update.index("configService_->updateAdminPassword") < password_update.index("invalidateSession") < password_update.index("scheduleSystemReset"):
+    print("Password update must preflight AP restart before commit and invalidate after commit", file=sys.stderr)
     raise SystemExit(1)
 if not system_reset.index("runtime_->ready()") < system_reset.index("storageLifecycle_->requestReset") < system_reset.index("scheduleSystemReset"):
     print("Reset must guarantee restart before persisting reset intent", file=sys.stderr)

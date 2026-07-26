@@ -18,10 +18,13 @@ Result RuntimeActionScheduler::begin(ConfigService *configService,
 }
 
 void RuntimeActionScheduler::poll() {
+  // A persisted reset intent has priority over every network-side action.
+  // This keeps a pending factory/settings/data reset from being delayed by a
+  // Wi-Fi transition or another coalesced apply.
+  applyPendingSystemReset();
   rollbackFailedWifiTransition();
   commitVerifiedWifiConnection();
   applyPendingWifi();
-  applyPendingSystemReset();
 }
 
 bool RuntimeActionScheduler::ready() const {
@@ -31,8 +34,10 @@ bool RuntimeActionScheduler::ready() const {
 void RuntimeActionScheduler::scheduleWifiApply(uint32_t delayMs) {
   const uint32_t dueMs = millis() + delayMs;
   portENTER_CRITICAL(&pendingMux_);
+  if (!wifiApplyPending_ || static_cast<int32_t>(dueMs - wifiApplyDueMs_) < 0) {
+    wifiApplyDueMs_ = dueMs;
+  }
   wifiApplyPending_ = true;
-  wifiApplyDueMs_ = dueMs;
   portEXIT_CRITICAL(&pendingMux_);
 }
 
@@ -128,6 +133,6 @@ void RuntimeActionScheduler::applyPendingSystemReset() {
     return;
   }
 
-  Serial.println("api system: restart after settings reset");
+  Serial.println("api system: scheduled restart");
   ESP.restart();
 }

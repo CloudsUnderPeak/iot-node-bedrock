@@ -144,6 +144,7 @@ Settings 只有有效 session 才可見，所有寫入或控制 request 都帶 B
 
 - AP SSID。
 - AP password enabled toggle；只切換 switch 本身，不顯示實際 AP password。
+- 儲存 AP password enabled/disabled 變更成功後顯示裝置正在重啟、清除本機 token 並回到 Network；不得繼續把舊 runtime session 或原連線視為可用。
 
 ### 進階設定
 
@@ -175,6 +176,7 @@ Settings 只有有效 session 才可見，所有寫入或控制 request 都帶 B
 - 新密碼規則提示使用完整細邊框與淡主色背景，不使用左側 accent border。
 - 內建裝置不要求瀏覽器保存管理員密碼；修改密碼 form 與兩個 password 欄位使用 `autocomplete="off"`。
 - 成功修改後清除 token，要求以新密碼登入。
+- AP password 已啟用時，成功修改管理員密碼後的裝置重啟仍沿用相同的清除 token／重新登入流程，成功訊息需明確包含裝置正在重啟。
 - 不顯示額外的 Local authentication 說明卡。
 
 ## Settings / System
@@ -184,6 +186,7 @@ Settings 只有有效 session 才可見，所有寫入或控制 request 都帶 B
 - 更新成功後提示網路服務與 mDNS 會重新套用，連線可能短暫中斷。
 - Factory reset 送出前需要二次確認，並明確告知 Wi-Fi、管理員設定與所有使用者檔案都會被清除。
 - Reset 成功後提示裝置將重啟且目前連線可能中斷，不假設原 IP 仍可用。
+- Reset request 送出後 confirmation action 保持 disabled，直到成功進入 restart flow 或失敗關閉 dialog，避免重複 request；成功時立即清除本機 token 並回到 Network。
 - System 只放真正操作與 danger zone，不重複 Hardware 的 chip、MAC、storage 等資訊。
 
 ## Login dialog
@@ -202,7 +205,7 @@ Settings 只有有效 session 才可見，所有寫入或控制 request 都帶 B
 
 - 初始載入、Refresh、login、scan、save、change password、hostname update 與 reset 都有可見 feedback。
 - Wi-Fi 與 System 的 Save 初始及無變更時 disabled；只有表單相對載入值有變更且所有目前可見／適用欄位有效時才可操作。
-- Wi-Fi `save-dock` 在捲動頁首、中段與頁尾時持續浮在 viewport 底部；desktop 對齊內容欄並與 `wifiForm` 等寬，mobile 位於底部導覽上方，內容區需保留不被操作列遮住的底部空間。
+- Wi-Fi `save-dock` 在捲動頁首、中段與頁尾時持續浮在 viewport 底部；desktop 與 mobile 都使用和 `page-area` 相同的 content inset，內層操作面必須與 `wifiForm` 左右邊界及寬度一致。Mobile 位於底部導覽上方，內容區需保留不被操作列遮住的底部空間。
 - Wi-Fi dirty 比對只使用目前 mode 適用的分類；提交仍遵守完整 replacement contract，不適用分類從已載入 baseline 帶入，不送出其隱藏 draft。
 - 有變更但必填或格式驗證未通過時，Save 保持 disabled，靠近操作顯示修正提示並標出無效欄位。
 - 錯誤靠近相關操作；只有全域錯誤使用全域 notice。

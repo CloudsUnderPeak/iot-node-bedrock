@@ -118,6 +118,12 @@ async function login(event) {
 async function changePassword(event) {
   event.preventDefault();
   const password = $('newAdminPassword').value;
+  const apProtectionEnabled = Boolean(
+    state.wifi
+    && state.wifi.interfaces
+    && state.wifi.interfaces.ap
+    && state.wifi.interfaces.ap.password_enabled
+  );
   if (!ADMIN_PASSWORD_PATTERN.test(password)) {
     setNotice(t('adminPasswordRulesError'), true);
     $('newAdminPassword').focus();
@@ -133,7 +139,7 @@ async function changePassword(event) {
     setToken('');
     $('passwordForm').reset();
     DeviceConsole.app.router.navigate('network');
-    setTransientNotice(t('passwordChanged'), 4000);
+    setTransientNotice(t(apProtectionEnabled ? 'passwordChangedRestarting' : 'passwordChanged'), 4000);
   } catch (error) {
     setNotice(error.message, true);
   }

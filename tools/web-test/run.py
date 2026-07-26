@@ -4,12 +4,15 @@
 from __future__ import annotations
 
 import argparse
+import functools
 import html
+import http.server
 import os
 import re
 import shutil
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
 from urllib.parse import quote
 
@@ -121,6 +124,64 @@ def build_application_harness() -> Path:
     return harness
 
 
+def build_http_application_harness() -> Path:
+    source = DATA_INDEX.read_text(encoding="utf-8")
+    if source.count("</head>") != 1 or source.count("</body>") != 1:
+        raise WebTestError("data/index.html has an unsupported document shape")
+    source = re.sub(
+        r'(?P<prefix>\b(?:src|href)=")(?P<path>assets/[^"]+)',
+        lambda match: match.group("prefix") + "/data/" + match.group("path"),
+        source,
+    )
+    diagnostics = (
+        "<script>"
+        "window.__webTestErrors=[];"
+        "window.addEventListener('error',function(event){"
+        "window.__webTestErrors.push(event.message||'script error');"
+        "});"
+        "window.addEventListener('unhandledrejection',function(event){"
+        "window.__webTestErrors.push(String(event.reason&&event.reason.message"
+        "||event.reason||'unhandled rejection'));"
+        "});"
+        "</script>"
+    )
+    source = source.replace("</head>", f"    {diagnostics}\n  </head>")
+    source = source.replace(
+        "</body>",
+        '    <pre id="result">WAIT</pre>\n'
+        '    <script src="/tests/web/AppTest.js"></script>\n'
+        "  </body>",
+    )
+    OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
+    harness = OUTPUT_ROOT / "AppHttpTest.html"
+    harness.write_text(source, encoding="utf-8", newline="\n")
+    return harness
+
+
+class QuietRequestHandler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+
+def run_http_application_test(browser: Path, profile: Path, harness: Path) -> None:
+    handler = functools.partial(QuietRequestHandler, directory=ROOT)
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            port = server.server_address[1]
+            relative = harness.relative_to(ROOT).as_posix()
+            run_page(
+                browser,
+                profile,
+                "Application lifecycle (HTTP)",
+                f"http://127.0.0.1:{port}/{relative}?mock=1",
+            )
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+
+
 def extract_result(dom: str, label: str) -> None:
     match = re.search(
         r'<pre id="result"[^>]*>(.*?)</pre>',
@@ -144,6 +205,7 @@ def run_page(browser: Path, profile: Path, label: str, url: str) -> None:
         "--disable-default-apps",
         "--disable-sync",
         "--no-first-run",
+        "--window-size=1280,900",
         f"--user-data-dir={browser_argument_path(profile, browser)}",
         "--virtual-time-budget=30000",
         "--dump-dom",
@@ -184,6 +246,7 @@ def main() -> int:
     try:
         browser = find_browser(args.browser)
         harness = build_application_harness()
+        http_harness = build_http_application_harness()
         OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(
             prefix="profile-",
@@ -211,9 +274,10 @@ def main() -> int:
             run_page(
                 browser,
                 profile,
-                "Application lifecycle",
+                "Application lifecycle (file)",
                 file_url(harness) + "?mock=1",
             )
+            run_http_application_test(browser, profile, http_harness)
     except (
         OSError,
         subprocess.TimeoutExpired,

@@ -360,7 +360,7 @@ token 缺少或無效時回 `401`：
 
 ### `PUT /api/auth/password`
 
-修改 admin password。此 endpoint 需要 Bearer token，不要求 old password。成功後目前 session 失效，使用者需用新 password 重新登入。
+修改 admin password。此 endpoint 需要 Bearer token，不要求 old password。成功後目前 session 失效，使用者需用新 password 重新登入。若目前 `interfaces.ap.password_enabled` 為 `true`，成功 response 完成後會立即排程裝置重啟，使 AP 使用新密碼；為 `false` 時不重啟 Wi-Fi 或裝置。
 
 Request body：
 
@@ -641,6 +641,7 @@ Client 接著輪詢 `GET /api/wifi/connect`。此 transition 使用單一 associ
 - AP client 的自動配址由 SoftAP DHCP server 負責，與 AP 自己的 `ip_config.mode` 無關。
 - AP 與 STA 可能同時啟用時，已知的 static subnet 若重疊會在持久化前回 `400`。AP+STA 使用 STA DHCP 且連線後才發現重疊時，會拒絕 STA 套用並保留 AP runtime 入口。
 - `interfaces.ap.password` 目前不會被持久化；AP password 由 admin password 提供，並由 `interfaces.ap.password_enabled` 控制是否啟用。
+- 一般 `200` 更新若改變 `interfaces.ap.password_enabled`，設定持久化與成功 response 完成後會立即排程裝置重啟，runtime session 因 reboot 失效。其他一般 Wi-Fi 欄位只重新套用 Wi-Fi runtime。AP→STA／AP + STA 的 `202` safe transition 不提前 reboot，AP credential 由驗證成功後的 final apply 套用。
 - `sta` 連線失敗且 fallback 開啟時，runtime `mode` 會變成 `ap_sta`；若使用者未設定 AP，使用預設 AP 設定。
 - `configured_mode` 表示使用者設定意圖，`mode` 表示目前 runtime 狀態。
 - 若傳入 AP DHCP、channel 等尚未支援的欄位，API 會回 `400`，且不會持久化或套用 request 中的任何設定。
@@ -651,7 +652,7 @@ Client 接著輪詢 `GET /api/wifi/connect`。此 transition 使用單一 associ
 - `mode`、`fallback_to_ap`、`interfaces`、`interfaces.sta` 與 `interfaces.ap` 必填。
 - 除 STA password 外，範例中的所有非密碼設定欄位都必須提供；`ip_config.mode` 會決定哪些 address 欄位必填或必須為空／不存在。
 - request 含未知欄位、缺少欄位、型別錯誤或跨欄位衝突時回 `400`，不寫入或套用任何部分。
-- 一般更新在所有驗證通過後才完整寫入 NVS，response 完成後立即套用。
+- 一般更新在所有驗證通過後才完整寫入 NVS，response 完成後立即套用；AP password enabled/disabled 變更依上述規則改為重啟裝置。
 - AP 到 STA／AP + STA 的 safe transition 在所有驗證通過後只排入 RAM；STA association、有效 IPv4 與 runtime subnet 檢查成功後才原子寫入完整 candidate。失敗不得覆寫原設定。
 - Safe transition 或簡化 connect 尚未完成時，另一個 Wi-Fi update、connect、reconnect 或 scan 回 `409 wifi_connect_busy`，不得中斷正在驗證的 candidate。
 - Runtime scheduler 不可用時在寫入 NVS 前回 `503 runtime_unavailable`，不產生 partial success。

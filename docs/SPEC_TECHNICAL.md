@@ -61,6 +61,7 @@ Arduino loop <──────────────────────
 - HTTP streaming upload／download 在 `ApiRouter` 共用同一個 request preparation：依序驗證 token、解析單層 public filename，再進入 storage session；storage failure 統一交由 `UserFileEndpoints::fromStorageResult()` 映射，不在兩條流程複製 status contract。
 - Resource API 可同步持久化設定，但 Wi-Fi、mDNS、captive DNS 與 restart side effect 只能送入 runtime scheduler。
 - 需要 runtime side effect 的 persisted update 必須先確認 scheduler ready，再 commit，最後排程；scheduler 在 ready 後不得拒絕 action，避免已持久化卻回傳完整失敗。
+- `RuntimeActionScheduler` 對 Wi-Fi apply 與 system restart 都採 earliest-deadline coalescing；`poll()` 先執行到期 restart，再處理 candidate rollback／commit 與一般 Wi-Fi apply，避免後來的 network action 延後既有 reset。
 - HTTP adapter 只解析 transport 資料並送 response；Console 不依賴 HTTP helper。
 - Raw file body 是 transport-specific streaming 例外：HTTP adapter 將 bytes 以 bounded chunk 交給 Router session API；serial adapter 只支援 JSON file list／delete，raw GET／PUT 回 `415 unsupported_transport`。
 - REST response 使用結構化 JSON；若必須手工產生 JSON 字串，只能經過 `ApiResponse` 的完整 escape。
@@ -101,6 +102,7 @@ Arduino loop <──────────────────────
 - 本專案不 migration 舊 blob、舊 schema 或舊 key layout；不支援的資料不在 boot 自動覆寫，runtime 以 recovery defaults 保持 AP 可達。
 - `ConfigService` 保存 boot load outcome；boot log、heartbeat 與 device API 公開 non-sensitive `config_state`／recovery reason，不能把 recovery defaults 誤報為正常 persisted load。
 - Reset endpoint 先確認 runtime scheduler ready，再由 `StorageLifecycle` 持久化 reset scope，最後排程 guaranteed restart；設定清除由下一次 early boot erase 整個 `user_nvs` 完成，不逐一維護 namespace 清單。
+- 一般 `PUT /api/wifi` 在 commit 後排程 Wi-Fi apply；若 `apPasswordEnabled` 相對 active config 改變，則改排程 system restart。AP password 已啟用時的 admin password update 同樣排程 system restart；未啟用時只撤銷 session。AP→STA／AP + STA candidate flow 不提前 reboot，仍由 `WifiManager` final apply 處理 AP credential。
 - 新增 persisted field 時：加入 type/default/validation、加入 slot read/write/equality、必要時 bump current schema、補 native/build/board test；不建立 previous-version migration。
 - `ConfigStaging` 使用 fixed-size `DeviceConfig` overlay 與 dirty bitset，不使用 heap-backed map；每次 show／commit 都把 dirty values 疊到最新的 `ConfigService::snapshot()`，因此不會把未 staged 的舊 snapshot 寫回。Set 只接受 key registry 定義的 JSON type，commit 以 `wifi`、`system`、`auth` group 經 `ApiRouter` 送往既有 endpoint。
 - Secret key 只可 set，不可 show/get；changes 只顯示 `<updated>`。覆寫、revert、clear／destructor 與暫時組出的 token buffer都明確清零；成功 commit 才清除該 group，失敗保留 staging 供修正或重試。

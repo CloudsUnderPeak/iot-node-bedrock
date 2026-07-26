@@ -144,7 +144,7 @@ void testFactoryResetPreflightsRuntime() {
          "failed reset intent persistence must not schedule restart");
 }
 
-void testPasswordUpdatePreflightsRequiredApApply() {
+void testPasswordUpdatePreflightsRequiredApRestart() {
   ConfigService config;
   config.value.apPasswordEnabled = true;
   AuthService auth;
@@ -156,14 +156,33 @@ void testPasswordUpdatePreflightsRequiredApApply() {
   Api::Request request = jsonRequest(document, R"({"password":"New pass!"})");
   Api::Response response = endpoints.updatePassword(request);
   expect(response.statusCode == 503 && config.commitCount == 0 && !auth.invalidated &&
-             runtime.wifiApplyCount == 0,
-         "unavailable AP apply must reject password before persistence or session invalidation");
+             runtime.resetCount == 0,
+         "unavailable AP restart must reject password before persistence or session invalidation");
 
   runtime.available = true;
   response = endpoints.updatePassword(request);
   expect(response.success && config.commitCount == 1 && auth.invalidated &&
-             runtime.wifiApplyCount == 1 && strcmp(config.value.adminPassword, "New pass!") == 0,
-         "password success must persist, invalidate session, and guarantee AP apply");
+             runtime.wifiApplyCount == 0 && runtime.resetCount == 1 &&
+             runtime.lastResetDelayMs == 300 &&
+             strcmp(config.value.adminPassword, "New pass!") == 0,
+         "protected AP password success must persist, invalidate the session, and guarantee restart");
+}
+
+void testPasswordUpdateWithoutApProtectionDoesNotRestart() {
+  ConfigService config;
+  config.value.apPasswordEnabled = false;
+  AuthService auth;
+  RuntimeActionScheduler runtime;
+  AuthEndpoints endpoints;
+  endpoints.begin(&config, &auth, &runtime);
+
+  JsonDocument document;
+  Api::Request request = jsonRequest(document, R"({"password":"New pass!"})");
+  const Api::Response response = endpoints.updatePassword(request);
+  expect(response.success && config.commitCount == 1 && auth.invalidated &&
+             runtime.wifiApplyCount == 0 && runtime.resetCount == 0 &&
+             strcmp(config.value.adminPassword, "New pass!") == 0,
+         "admin password change must not restart when AP protection is disabled");
 }
 
 void testWifiUpdatePreflightsRuntime() {
@@ -191,6 +210,30 @@ void testWifiUpdatePreflightsRuntime() {
   expect(response.success && config.commitCount == 1 && runtime.wifiApplyCount == 1 &&
              config.value.wifiMode == WifiMode::Ap && strcmp(config.value.apSsid, "TestAP") == 0,
          "Wi-Fi success must persist and guarantee apply");
+}
+
+void testWifiApProtectionChangeSchedulesRestart() {
+  ConfigService config;
+  WifiManager manager;
+  WifiScanner scanner;
+  RuntimeActionScheduler runtime;
+  runtime.available = true;
+  WifiEndpoints endpoints;
+  endpoints.begin(&config, &manager, &scanner, &runtime);
+
+  JsonDocument document;
+  Api::Request request = jsonRequest(document, R"({
+    "mode":"ap","fallback_to_ap":true,
+    "interfaces":{
+      "sta":{"ssid":"","security":"wpa","ip_config":{"mode":"dhcp","address":"","gateway":"","netmask":"","dns":[]}},
+      "ap":{"ssid":"TestAP","password_enabled":true,"ip_config":{"mode":"default"}}
+    }
+  })");
+  const Api::Response response = endpoints.update(request);
+  expect(response.success && config.commitCount == 1 &&
+             config.value.apPasswordEnabled && runtime.wifiApplyCount == 0 &&
+             runtime.resetCount == 1 && runtime.lastResetDelayMs == 300,
+         "changing AP protection must persist once and guarantee a prompt device restart");
 }
 
 void testWifiApToStaUpdateQueuesSafeTransition() {
@@ -385,8 +428,10 @@ int main() {
   testUploadCapacityKeepsReserveAndAlignment();
   testSystemUpdatePreflightsRuntime();
   testFactoryResetPreflightsRuntime();
-  testPasswordUpdatePreflightsRequiredApApply();
+  testPasswordUpdatePreflightsRequiredApRestart();
+  testPasswordUpdateWithoutApProtectionDoesNotRestart();
   testWifiUpdatePreflightsRuntime();
+  testWifiApProtectionChangeSchedulesRestart();
   testWifiApToStaUpdateQueuesSafeTransition();
   testWifiScanBusyAndSuccessPaths();
   testWifiConnectQueuesMinimalCredentials();

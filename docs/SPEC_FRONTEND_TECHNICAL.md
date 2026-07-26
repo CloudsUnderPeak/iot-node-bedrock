@@ -81,9 +81,9 @@ data/
 - `ui/dialog.js`：只建立共用 dialog host/backdrop 並管理 add/open/close lifecycle，不包含產品能力的 dialog structure 或事件。Open 時保存觸發控制、隔離背景並限制 Tab focus，close 時解除 inert 並還原焦點；Escape/backdrop 的產品路由決策仍由 router 負責。
 - `modules/`：只保存有實際互動流程的產品能力；簡單能力維持單一 `modules/<name>.js`，不為一個檔案額外建立同名子目錄。
 - `modules/auth.js`：session verify、login/logout、password change，並擁有 login dialog structure。
-- `modules/system.js`：hostname update 與完整 factory-reset confirmation/request，並擁有 reset dialog structure；完整 reset 呼叫 `/api/system/reset`，文案必須包含使用者檔案也會清除。
+- `modules/system.js`：hostname update 與完整 factory-reset confirmation/request，並擁有 reset dialog structure；完整 reset 呼叫 `/api/system/reset`，文案必須包含使用者檔案也會清除。Reset request 期間鎖定確認按鈕，成功後清除 token、切回 Network 並保留 restart notice。
 - `modules/wifi/view.js`：mode-aware Wi-Fi form state、scan dialog structure 與 result rendering；`controller.js` 負責完整設定儲存、status retry、scan/cooldown 與 SSID 選擇。
-- `modules/wifi/controller.js` 透過 `PUT /api/wifi` 送出 AP／STA／AP + STA 的完整 replacement。一般 `200` 流程輪詢 `/api/wifi`；response data 為 `state: connecting` 的 `202` safe transition 改輪詢 `GET /api/wifi/connect`，但不處理 firmware 內部 test id 或 commit。Scan 將 radio busy 轉為既有 connecting 文案與短暫重試 feedback。
+- `modules/wifi/controller.js` 透過 `PUT /api/wifi` 送出 AP／STA／AP + STA 的完整 replacement。一般 `200` 流程輪詢 `/api/wifi`；若 submitted AP password enabled 相對載入 snapshot 改變，則在成功 response 後清除 token、切回 Network 並顯示 restart notice，不再啟動一般 status retry。Response data 為 `state: connecting` 的 `202` safe transition 改輪詢 `GET /api/wifi/connect`，但不處理 firmware 內部 test id 或 commit。Scan 將 radio busy 轉為既有 connecting 文案與短暫重試 feedback。
 - `preview/config.js`：source page 與 generated demo 共用的 runtime flag；預設啟用 mock，並允許 `?mock=1`／`?mock=0` 覆寫。
 - `preview/mockApi.js`：可直接執行的 preview adapter；只有 runtime flag 為 `true` 時啟用，不再透過 build-time partial 組合；storage mock 必須提供 flash、app 與 user，且 app／partition 數字及 user capacity／limits 必須符合正式 API invariant。
 - `preview/styles.css`：preview topbar badge 與獨立 dialog 專用樣式；不得以 JavaScript template string 注入 CSS。
@@ -142,7 +142,7 @@ data/
 - `data/` 是 frontend source；正式 embedded input 固定為 generated `build/web/`，不得直接從 source directory 燒入。
 - `tools/web-build/` 是唯一 frontend output tool，透過 `--target web|demo` 管理兩種獨立產物：`web` 從完整 source HTML 移除明確的 preview block、排除 preview assets、minify、轉為 deterministic gzip-only `build/web/` 並驗證產物結構；`demo` 直接複製可執行 source，供本機 HTTP server、`file://` 與 GitHub Pages 使用。此工具不得建立、清除、驗證或燒錄 ESP32 image，demo output 也不得成為 embedded input。
 - `tools/release-build/` 只消費既有且已驗證的 `build/web/`，產生 generated C++ asset header 並把它編入 `firmware.bin`；release 不建立或燒錄 `userdata` image，manifest verification 必須確認所有 image 都不與 user partition 重疊。`make build` 明確依序協調 frontend 與 ESP 工具。
-- `ApiServer` 以原始 URL 查找 generated gzip bytes、依原始副檔名回 MIME type，並回傳 `Content-Encoding: gzip`；`/` 對應 `/index.html`。
+- `ApiServer` 以原始 URL 查找 generated gzip bytes、依原始副檔名回 MIME type，並回傳 `Content-Encoding: gzip` 與 `Cache-Control: no-store`；`/` 對應 `/index.html`。固定 URL 不得跨 firmware 更新沿用舊 CSS/JS。
 - 所有 asset 使用相對 URL，可從裝置 HTTP 及 `file://` 載入。
 - 不使用 CDN、remote font、remote icon、analytics 或其他外部資源。
 - 動態 mDNS URL 是連回本機裝置的功能連結，不視為外部 dependency。
@@ -178,7 +178,7 @@ data/
 - 跨元件 theme color 集中為 CSS custom properties；只有 Hardware 容量分區這類獨立資料 palette 可在對應 component CSS 直接定義色碼，不佔用 `:root` token。
 - 視覺層級只保留 shell、page、panel 與 transient overlay。Panel 內的 tabs、hint 與 advanced fields 優先使用 spacing、divider 或 accent line，不再建立帶 shadow 的內層卡片。
 - Shadow 用於需要浮在內容上方的 menu、notice、dialog，以及持續浮動的 Wi-Fi `save-dock`；sticky topbar、Settings tabs 與 panel 不用 shadow 製造額外層級。
-- Wi-Fi `save-dock` 使用 viewport-fixed positioning；desktop 以 sidebar 與 content width token 計算左右 gutter，mobile 避開固定底部導覽，對應 page area 保留足夠 bottom padding。
+- Wi-Fi `save-dock` 使用 viewport-fixed 外層，desktop 外層固定在 sidebar 右側並重用 `page-area` 的 content width／32 px inset 計算；`.save-dock-inner` 才擁有 border、background、shadow 與操作內容。Mobile 外層改用和 page area 相同的 18 px／14 px inset，並避開固定底部導覽，對應 page area 保留足夠 bottom padding。
 - Root scroll container 使用 `scrollbar-gutter: stable` 固定預留垂直捲軸空間，避免不同內容高度的頁面切換時改變 topbar 與 page area 的置中基準。
 - 現階段只輸出 light theme，不保留未啟用的 dark selector 或 override；未來啟用新 theme 時仍應共用 HTML structure 與 component CSS。
 - Icon 優先使用可重用的小型 SVG symbol 或 CSS，不為每個 icon 複製大型 path。
@@ -203,7 +203,7 @@ data/
 - 執行 `make build COMPONENT=demo` 與 `make verify COMPONENT=demo`，確認靜態 demo 保留 mock flag 與 adapter；GitHub Pages workflow 變更時檢查 YAML syntax 及官方 action contract。
 - 至少檢查 360、390、768、1280 px viewport 的整頁 overflow。
 - 檢查 keyboard navigation、focus、live region 與動態字串 escape。
-- `make test-web` 必須以 actual `data/index.html` classic-script 順序執行 headless browser contracts，涵蓋 ResourceStore stale response、formal/mock API client 邊界、login/session/password、dialog focus lifecycle 與 Wi-Fi safe-transition stale protection；暫存 harness/profile 只寫入 ignored `tmp/web-tests/`。
+- `make test-web` 必須以 actual `data/index.html` classic-script 順序，分別透過 `file://` 與本機 HTTP 執行 headless browser contracts，涵蓋 ResourceStore stale response、formal/mock API client 邊界、login/session/password、AP protection restart、save-dock/form width alignment、dialog focus lifecycle 與 Wi-Fi safe-transition stale protection；暫存 harness/profile 只寫入 ignored `tmp/web-tests/`。
 - 檢查正式資源沒有 remote dependency。
 - 最終整合以真實裝置 HTTP 驗證公開狀態、session、scan、save、password、hostname 與 reset。
 - 所有日期結果與未通過項目記在 `tmp/verification/`，不得把執行狀態混入規格。

@@ -1071,12 +1071,15 @@ input.switch:checked::after {
 }
 
 .save-dock {
-  --save-dock-gutter: max(32px, calc((100% - var(--sidebar-width) - var(--content-width)) / 2));
   position: fixed;
-  right: var(--save-dock-gutter);
+  right: 0;
   bottom: 14px;
-  left: calc(var(--sidebar-width) + var(--save-dock-gutter));
+  left: var(--sidebar-width);
   z-index: 5;
+  padding: 0 max(32px, calc((100% - var(--content-width)) / 2));
+}
+.save-dock-inner {
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1087,7 +1090,7 @@ input.switch:checked::after {
   background: var(--color-surface);
   box-shadow: 0 8px 25px rgba(20, 28, 42, .1);
 }
-.save-dock>span {
+.save-dock-inner>span {
   color: var(--color-muted);
   font-size: 14px;
 }

@@ -232,7 +232,7 @@
 
     preview.adminPassword = parsed.value.password;
     preview.activeToken = '';
-    if (preview.wifiConfig.interfaces.ap.password_enabled) scheduleWifiApply();
+    if (preview.wifiConfig.interfaces.ap.password_enabled) scheduleDeviceRestart();
     updatePreviewUi('changed');
     return success({ session: 'invalidated' }, 'admin password updated');
   }
@@ -280,10 +280,13 @@
       );
     }
 
+    const apProtectionChanged = preview.wifiConfig.interfaces.ap.password_enabled
+      !== validated.value.config.interfaces.ap.password_enabled;
     resetWifiConnection();
     preview.wifiConfig = validated.value.config;
     preview.staPassword = validated.value.staPassword;
-    scheduleWifiApply();
+    if (apProtectionChanged) scheduleDeviceRestart();
+    else scheduleWifiApply();
     return success({}, 'wifi updated');
   }
 
@@ -609,6 +612,18 @@
         ip: hasAp ? config.interfaces.ap.ip_config.address : '0.0.0.0'
       }
     };
+  }
+
+  function scheduleDeviceRestart() {
+    const generation = ++preview.resetGeneration;
+    window.setTimeout(() => {
+      if (generation !== preview.resetGeneration) return;
+      preview.applyGeneration += 1;
+      resetWifiConnection();
+      preview.activeToken = '';
+      scheduleWifiApply();
+      updatePreviewUi('changed');
+    }, 300);
   }
 
   function scheduleReset(scope) {

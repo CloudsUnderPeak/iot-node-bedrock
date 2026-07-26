@@ -103,13 +103,19 @@ async function saveSystem(event) {
 }
 
 async function resetSystem() {
+  const confirmButton = $('confirmResetButton');
+  confirmButton.disabled = true;
   try {
     await resources.system.reset();
     DeviceConsole.ui.dialog.close();
+    setToken('');
+    DeviceConsole.app.router.navigate('network');
     setNotice(t('restarting'));
   } catch (error) {
     DeviceConsole.ui.dialog.close();
     setNotice(error.message, true);
+  } finally {
+    confirmButton.disabled = false;
   }
 }
 

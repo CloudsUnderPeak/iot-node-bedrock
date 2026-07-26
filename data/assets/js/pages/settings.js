@@ -321,12 +321,17 @@
     const saveDock = el('div', {
       className: 'save-dock',
       children: [
-        translated('span', 'noChanges', 'No changes', { id: 'wifiSaveState' }),
-        translated('button', 'saveChanges', 'Save changes', {
-          id: 'wifiSaveButton',
-          className: 'button primary',
-          attrs: { type: 'submit' },
-          props: { disabled: true }
+        el('div', {
+          className: 'save-dock-inner',
+          children: [
+            translated('span', 'noChanges', 'No changes', { id: 'wifiSaveState' }),
+            translated('button', 'saveChanges', 'Save changes', {
+              id: 'wifiSaveButton',
+              className: 'button primary',
+              attrs: { type: 'submit' },
+              props: { disabled: true }
+            })
+          ]
         })
       ]
     });

@@ -138,6 +138,7 @@ window.messages = {
     signInFailed: 'Sign in failed. Try again.',
     passwordsDoNotMatch: 'Passwords do not match.',
     passwordChanged: 'Password changed. Please sign in again.',
+    passwordChangedRestarting: 'Password changed. The device is restarting; please sign in again.',
     savingWifi: 'Saving Wi-Fi…',
     wifiVerifying: 'Testing the STA connection while keeping the current device AP available…',
     wifiRollbackComplete: 'STA validation failed. The previous Wi-Fi settings and device AP were restored.',

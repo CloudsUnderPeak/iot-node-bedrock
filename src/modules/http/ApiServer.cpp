@@ -401,7 +401,7 @@ bool ApiServer::sendEmbeddedAsset(AsyncWebServerRequest *request,
   AsyncWebServerResponse *response = request->beginResponse(
       200, asset->contentType, asset->bytes, asset->size);
   response->addHeader("Content-Encoding", "gzip");
-  response->addHeader("Cache-Control", "max-age=60");
+  response->addHeader("Cache-Control", "no-store");
   response->addHeader("Vary", "Accept-Encoding");
   request->send(response);
   return true;
