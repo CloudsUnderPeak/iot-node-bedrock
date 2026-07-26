@@ -7,40 +7,124 @@
 #include <cstring>
 
 const ApiRouter::Route ApiRouter::kRoutes_[] = {
-    {Api::Method::Get, "/api/alive", &ApiRouter::handleAlive,
-     HttpBinding::NoBody, RouteAccess::Public},
-    {Api::Method::Get, "/api/device", &ApiRouter::handleDevice,
-     HttpBinding::NoBody, RouteAccess::Public},
-    {Api::Method::Get, "/api/web", &ApiRouter::handleWeb,
-     HttpBinding::NoBody, RouteAccess::Public},
-    {Api::Method::Get, "/api/storage", &ApiRouter::handleStorage,
-     HttpBinding::NoBody, RouteAccess::Public},
-    {Api::Method::Get, "/api/storage/files", &ApiRouter::handleFileList,
+    {Api::Method::Get, "/api/alive",
+     +[](ApiRouter &, const Api::Request &, const char *) {
+       return AliveEndpoints::get();
+     },
+     HttpBinding::NoBody, RouteMatch::Exact, RouteAccess::Public},
+    {Api::Method::Get, "/api/device",
+     +[](ApiRouter &router, const Api::Request &, const char *) {
+       return DeviceEndpoints::get(*router.configService_);
+     },
+     HttpBinding::NoBody, RouteMatch::Exact, RouteAccess::Public},
+    {Api::Method::Get, "/api/web",
+     +[](ApiRouter &router, const Api::Request &, const char *) {
+       return WebEndpoints::get(*router.embeddedWebAssets_);
+     },
+     HttpBinding::NoBody, RouteMatch::Exact, RouteAccess::Public},
+    {Api::Method::Get, "/api/storage",
+     +[](ApiRouter &router, const Api::Request &, const char *) {
+       return StorageEndpoints::get(*router.flashStorage_, *router.userData_);
+     },
+     HttpBinding::NoBody, RouteMatch::Exact, RouteAccess::Public},
+    {Api::Method::Get, "/api/storage/files",
+     +[](ApiRouter &router, const Api::Request &request, const char *) {
+       return UserFileEndpoints::list(request, *router.userData_);
+     },
      HttpBinding::Query},
-    {Api::Method::Get, "/api/auth", &ApiRouter::handleAuthInfo,
-     HttpBinding::NoBody, RouteAccess::Public},
-    {Api::Method::Post, "/api/auth/login", &ApiRouter::handleAuthLogin,
-     HttpBinding::JsonBody, RouteAccess::Public},
-    {Api::Method::Post, "/api/auth/verify", &ApiRouter::handleAuthVerify,
-     HttpBinding::JsonBody, RouteAccess::Public},
-    {Api::Method::Get, "/api/auth/session", &ApiRouter::handleAuthSession},
-    {Api::Method::Post, "/api/auth/logout", &ApiRouter::handleAuthLogout},
-    {Api::Method::Put, "/api/auth/password", &ApiRouter::handleAuthPassword,
+    {Api::Method::Get, "/api/auth",
+     +[](ApiRouter &router, const Api::Request &, const char *) {
+       return router.authEndpoints_.info();
+     },
+     HttpBinding::NoBody, RouteMatch::Exact, RouteAccess::Public},
+    {Api::Method::Post, "/api/auth/login",
+     +[](ApiRouter &router, const Api::Request &request, const char *) {
+       return router.authEndpoints_.login(request);
+     },
+     HttpBinding::JsonBody, RouteMatch::Exact, RouteAccess::Public},
+    {Api::Method::Post, "/api/auth/verify",
+     +[](ApiRouter &router, const Api::Request &request, const char *) {
+       return router.authEndpoints_.verify(request);
+     },
+     HttpBinding::JsonBody, RouteMatch::Exact, RouteAccess::Public},
+    {Api::Method::Get, "/api/auth/session",
+     +[](ApiRouter &router, const Api::Request &, const char *) {
+       return router.authEndpoints_.session();
+     }},
+    {Api::Method::Post, "/api/auth/logout",
+     +[](ApiRouter &router, const Api::Request &, const char *) {
+       return router.authEndpoints_.logout();
+     }},
+    {Api::Method::Put, "/api/auth/password",
+     +[](ApiRouter &router, const Api::Request &request, const char *) {
+       return router.authEndpoints_.updatePassword(request);
+     },
      HttpBinding::JsonBody},
-    {Api::Method::Get, "/api/wifi", &ApiRouter::handleWifiGet,
-     HttpBinding::NoBody, RouteAccess::Public},
-    {Api::Method::Put, "/api/wifi", &ApiRouter::handleWifiUpdate,
+    {Api::Method::Get, "/api/wifi",
+     +[](ApiRouter &router, const Api::Request &, const char *) {
+       return router.wifiEndpoints_.get();
+     },
+     HttpBinding::NoBody, RouteMatch::Exact, RouteAccess::Public},
+    {Api::Method::Put, "/api/wifi",
+     +[](ApiRouter &router, const Api::Request &request, const char *) {
+       return router.wifiEndpoints_.update(request);
+     },
      HttpBinding::JsonBody},
-    {Api::Method::Get, "/api/wifi/scan", &ApiRouter::handleWifiScan},
-    {Api::Method::Post, "/api/wifi/connect", &ApiRouter::handleWifiConnect,
+    {Api::Method::Get, "/api/wifi/scan",
+     +[](ApiRouter &router, const Api::Request &, const char *) {
+       return router.wifiEndpoints_.scan();
+     }},
+    {Api::Method::Post, "/api/wifi/connect",
+     +[](ApiRouter &router, const Api::Request &request, const char *) {
+       return router.wifiEndpoints_.connect(request);
+     },
      HttpBinding::JsonBody},
-    {Api::Method::Get, "/api/wifi/connect", &ApiRouter::handleWifiConnectionStatus},
-    {Api::Method::Post, "/api/wifi/reconnect", &ApiRouter::handleWifiReconnect},
-    {Api::Method::Put, "/api/system", &ApiRouter::handleSystemUpdate,
+    {Api::Method::Get, "/api/wifi/connect",
+     +[](ApiRouter &router, const Api::Request &, const char *) {
+       return router.wifiEndpoints_.connectionStatus();
+     }},
+    {Api::Method::Post, "/api/wifi/reconnect",
+     +[](ApiRouter &router, const Api::Request &, const char *) {
+       return router.wifiEndpoints_.reconnect();
+     }},
+    {Api::Method::Put, "/api/system",
+     +[](ApiRouter &router, const Api::Request &request, const char *) {
+       return router.systemEndpoints_.update(request);
+     },
      HttpBinding::JsonBody},
-    {Api::Method::Post, "/api/system/reset", &ApiRouter::handleSystemResetAll},
-    {Api::Method::Post, "/api/system/reset/settings", &ApiRouter::handleSystemResetSettings},
-    {Api::Method::Post, "/api/system/reset/data", &ApiRouter::handleSystemResetData},
+    {Api::Method::Post, "/api/system/reset",
+     +[](ApiRouter &router, const Api::Request &, const char *) {
+       return router.systemEndpoints_.reset(StorageResetScope::All);
+     }},
+    {Api::Method::Post, "/api/system/reset/settings",
+     +[](ApiRouter &router, const Api::Request &, const char *) {
+       return router.systemEndpoints_.reset(StorageResetScope::Settings);
+     }},
+    {Api::Method::Post, "/api/system/reset/data",
+     +[](ApiRouter &router, const Api::Request &, const char *) {
+       return router.systemEndpoints_.reset(StorageResetScope::Data);
+     }},
+    {Api::Method::Get, "/api/storage/files/{name}",
+     +[](ApiRouter &, const Api::Request &request, const char *) {
+       return request.transport == Api::Transport::Serial
+                  ? UserFileEndpoints::transportUnsupported()
+                  : Api::problem(404, "not_found", "not found");
+     },
+     HttpBinding::RawDownload, RouteMatch::UserFile},
+    {Api::Method::Put, "/api/storage/files/{name}",
+     +[](ApiRouter &, const Api::Request &request, const char *) {
+       return request.transport == Api::Transport::Serial
+                  ? UserFileEndpoints::transportUnsupported()
+                  : Api::problem(404, "not_found", "not found");
+     },
+     HttpBinding::RawUpload, RouteMatch::UserFile},
+    {Api::Method::Delete, "/api/storage/files/{name}",
+     +[](ApiRouter &router,
+         const Api::Request &request,
+         const char *name) {
+       return UserFileEndpoints::remove(request, name, *router.userData_);
+     },
+     HttpBinding::Query, RouteMatch::UserFile},
 };
 
 Result ApiRouter::begin(const ApiRouterDeps &deps) {
@@ -64,33 +148,15 @@ Result ApiRouter::begin(const ApiRouterDeps &deps) {
 }
 
 Api::Response ApiRouter::dispatch(const Api::Request &request) {
-  // Dynamic file routes remain explicit because HTTP GET/PUT use streaming
-  // sessions while serial GET/PUT are rejected after authorization.
-  char fileName[UserFilePolicy::kMaxFilenameBytes + 1]{};
-  if ((request.method == Api::Method::Get ||
-       request.method == Api::Method::Put ||
-       request.method == Api::Method::Delete) &&
-      fileNameFromPath(request.path, fileName, sizeof(fileName))) {
-    if (!authorized(request)) {
-      return unauthorized();
-    }
-    if (request.method == Api::Method::Get ||
-        request.method == Api::Method::Put) {
-      return request.transport == Api::Transport::Serial
-                 ? UserFileEndpoints::transportUnsupported()
-                 : Api::problem(404, "not_found", "not found");
-    }
-    return UserFileEndpoints::remove(request, fileName, *userData_);
-  }
-
   for (const Route &route : kRoutes_) {
-    if (!request.matches(route.method, route.path)) continue;
+    char parameter[UserFilePolicy::kMaxFilenameBytes + 1]{};
+    if (!routeMatches(route, request, parameter, sizeof(parameter))) continue;
     if (route.access == RouteAccess::Protected) {
       if (!authorized(request)) {
         return unauthorized();
       }
     }
-    return (this->*route.handler)(request);
+    return route.handler(*this, request, parameter);
   }
 
   return Api::problem(404, "not_found", "not found");
@@ -106,8 +172,21 @@ bool ApiRouter::routeInfo(size_t index, RouteInfo &info) {
   info.method = route.method;
   info.path = route.path;
   info.httpBinding = route.httpBinding;
+  info.routeMatch = route.routeMatch;
   info.authRequired = route.access == RouteAccess::Protected;
   return true;
+}
+
+bool ApiRouter::routeMatches(const Route &route,
+                             const Api::Request &request,
+                             char *parameter,
+                             size_t parameterSize) {
+  if (request.method != route.method) return false;
+  if (route.routeMatch == RouteMatch::Exact) {
+    return request.matches(route.method, route.path);
+  }
+  return route.routeMatch == RouteMatch::UserFile &&
+         fileNameFromPath(request.path, parameter, parameterSize);
 }
 
 bool ApiRouter::authorized(const Api::Request &request) const {
@@ -122,97 +201,13 @@ Api::Response ApiRouter::unauthorized() const {
   return Api::unauthorized();
 }
 
-Api::Response ApiRouter::handleAlive(const Api::Request &) {
-  return AliveEndpoints::get();
-}
-
-Api::Response ApiRouter::handleDevice(const Api::Request &) {
-  return DeviceEndpoints::get(*configService_);
-}
-
-Api::Response ApiRouter::handleWeb(const Api::Request &) {
-  return WebEndpoints::get(*embeddedWebAssets_);
-}
-
-Api::Response ApiRouter::handleStorage(const Api::Request &) {
-  return StorageEndpoints::get(*flashStorage_, *userData_);
-}
-
-Api::Response ApiRouter::handleFileList(const Api::Request &request) {
-  return UserFileEndpoints::list(request, *userData_);
-}
-
-Api::Response ApiRouter::handleAuthInfo(const Api::Request &) {
-  return authEndpoints_.info();
-}
-
-Api::Response ApiRouter::handleAuthLogin(const Api::Request &request) {
-  return authEndpoints_.login(request);
-}
-
-Api::Response ApiRouter::handleAuthVerify(const Api::Request &request) {
-  return authEndpoints_.verify(request);
-}
-
-Api::Response ApiRouter::handleAuthSession(const Api::Request &) {
-  return authEndpoints_.session();
-}
-
-Api::Response ApiRouter::handleAuthLogout(const Api::Request &) {
-  return authEndpoints_.logout();
-}
-
-Api::Response ApiRouter::handleAuthPassword(const Api::Request &request) {
-  return authEndpoints_.updatePassword(request);
-}
-
-Api::Response ApiRouter::handleWifiGet(const Api::Request &) {
-  return wifiEndpoints_.get();
-}
-
-Api::Response ApiRouter::handleWifiUpdate(const Api::Request &request) {
-  return wifiEndpoints_.update(request);
-}
-
-Api::Response ApiRouter::handleWifiScan(const Api::Request &) {
-  return wifiEndpoints_.scan();
-}
-
-Api::Response ApiRouter::handleWifiConnect(const Api::Request &request) {
-  return wifiEndpoints_.connect(request);
-}
-
-Api::Response ApiRouter::handleWifiConnectionStatus(const Api::Request &) {
-  return wifiEndpoints_.connectionStatus();
-}
-
-Api::Response ApiRouter::handleWifiReconnect(const Api::Request &) {
-  return wifiEndpoints_.reconnect();
-}
-
-Api::Response ApiRouter::handleSystemUpdate(const Api::Request &request) {
-  return systemEndpoints_.update(request);
-}
-
-Api::Response ApiRouter::handleSystemResetAll(const Api::Request &) {
-  return systemEndpoints_.reset(StorageResetScope::All);
-}
-
-Api::Response ApiRouter::handleSystemResetSettings(const Api::Request &) {
-  return systemEndpoints_.reset(StorageResetScope::Settings);
-}
-
-Api::Response ApiRouter::handleSystemResetData(const Api::Request &) {
-  return systemEndpoints_.reset(StorageResetScope::Data);
-}
-
 ApiRouter::FileUploadStart ApiRouter::prepareFileUpload(
     const String &token,
     const char *path,
     size_t contentLength) {
   FileUploadStart start;
   const StreamingFileRequest request =
-      prepareStreamingFileRequest(token, path);
+      prepareStreamingFileRequest(Api::Method::Put, token, path);
   if (!request.ready) {
     start.response = request.response;
     return start;
@@ -261,11 +256,12 @@ ApiRouter::FileDownloadStart ApiRouter::prepareFileDownload(
     const char *rangeHeader) {
   FileDownloadStart start;
   const StreamingFileRequest request =
-      prepareStreamingFileRequest(token, path);
+      prepareStreamingFileRequest(Api::Method::Get, token, path);
   if (!request.ready) {
     start.response = request.response;
     return start;
   }
+  strlcpy(start.name, request.name, sizeof(start.name));
   const UserDataDownloadBegin storageStart =
       userData_->beginDownload(request.name, rangeHeader);
   start.fileSize = storageStart.fileSize;
@@ -294,19 +290,33 @@ void ApiRouter::finishFileDownload(uint32_t sessionId) {
 }
 
 ApiRouter::StreamingFileRequest ApiRouter::prepareStreamingFileRequest(
+    Api::Method method,
     const String &token,
     const char *path) const {
   StreamingFileRequest request;
-  if (!authorized(token)) {
-    request.response = unauthorized();
+  Api::Request routeRequest;
+  routeRequest.method = method;
+  routeRequest.path = path;
+  for (const Route &route : kRoutes_) {
+    if (!routeMatches(
+            route, routeRequest, request.name, sizeof(request.name))) {
+      continue;
+    }
+    const bool expectedBinding =
+        (method == Api::Method::Get &&
+         route.httpBinding == HttpBinding::RawDownload) ||
+        (method == Api::Method::Put &&
+         route.httpBinding == HttpBinding::RawUpload);
+    if (!expectedBinding) break;
+    if (route.access == RouteAccess::Protected && !authorized(token)) {
+      request.response = unauthorized();
+      return request;
+    }
+    request.ready = true;
+    request.response = Api::ok("{}");
     return request;
   }
-  if (!fileNameFromPath(path, request.name, sizeof(request.name))) {
-    request.response = Api::problem(404, "not_found", "not found");
-    return request;
-  }
-  request.ready = true;
-  request.response = Api::ok("{}");
+  request.response = Api::problem(404, "not_found", "not found");
   return request;
 }
 

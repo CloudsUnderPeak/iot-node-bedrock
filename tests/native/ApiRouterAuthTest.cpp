@@ -46,6 +46,7 @@ struct RouteExpectation {
   Api::Method method;
   const char *path;
   ApiRouter::HttpBinding httpBinding;
+  ApiRouter::RouteMatch routeMatch;
   bool protectedRoute;
   int validStatus;
 };
@@ -64,27 +65,30 @@ Api::Request requestFor(Api::Method method,
 
 void testExactRouteAuthorizationMatrix() {
   const RouteExpectation routes[] = {
-      {Api::Method::Get, "/api/alive", ApiRouter::HttpBinding::NoBody, false, 200},
-      {Api::Method::Get, "/api/device", ApiRouter::HttpBinding::NoBody, false, 200},
-      {Api::Method::Get, "/api/web", ApiRouter::HttpBinding::NoBody, false, 200},
-      {Api::Method::Get, "/api/storage", ApiRouter::HttpBinding::NoBody, false, 200},
-      {Api::Method::Get, "/api/storage/files", ApiRouter::HttpBinding::Query, true, 200},
-      {Api::Method::Get, "/api/auth", ApiRouter::HttpBinding::NoBody, false, 200},
-      {Api::Method::Post, "/api/auth/login", ApiRouter::HttpBinding::JsonBody, false, 400},
-      {Api::Method::Post, "/api/auth/verify", ApiRouter::HttpBinding::JsonBody, false, 400},
-      {Api::Method::Get, "/api/auth/session", ApiRouter::HttpBinding::NoBody, true, 200},
-      {Api::Method::Post, "/api/auth/logout", ApiRouter::HttpBinding::NoBody, true, 200},
-      {Api::Method::Put, "/api/auth/password", ApiRouter::HttpBinding::JsonBody, true, 400},
-      {Api::Method::Get, "/api/wifi", ApiRouter::HttpBinding::NoBody, false, 200},
-      {Api::Method::Put, "/api/wifi", ApiRouter::HttpBinding::JsonBody, true, 400},
-      {Api::Method::Get, "/api/wifi/scan", ApiRouter::HttpBinding::NoBody, true, 200},
-      {Api::Method::Post, "/api/wifi/connect", ApiRouter::HttpBinding::JsonBody, true, 400},
-      {Api::Method::Get, "/api/wifi/connect", ApiRouter::HttpBinding::NoBody, true, 200},
-      {Api::Method::Post, "/api/wifi/reconnect", ApiRouter::HttpBinding::NoBody, true, 200},
-      {Api::Method::Put, "/api/system", ApiRouter::HttpBinding::JsonBody, true, 400},
-      {Api::Method::Post, "/api/system/reset", ApiRouter::HttpBinding::NoBody, true, 200},
-      {Api::Method::Post, "/api/system/reset/settings", ApiRouter::HttpBinding::NoBody, true, 200},
-      {Api::Method::Post, "/api/system/reset/data", ApiRouter::HttpBinding::NoBody, true, 200},
+      {Api::Method::Get, "/api/alive", ApiRouter::HttpBinding::NoBody, ApiRouter::RouteMatch::Exact, false, 200},
+      {Api::Method::Get, "/api/device", ApiRouter::HttpBinding::NoBody, ApiRouter::RouteMatch::Exact, false, 200},
+      {Api::Method::Get, "/api/web", ApiRouter::HttpBinding::NoBody, ApiRouter::RouteMatch::Exact, false, 200},
+      {Api::Method::Get, "/api/storage", ApiRouter::HttpBinding::NoBody, ApiRouter::RouteMatch::Exact, false, 200},
+      {Api::Method::Get, "/api/storage/files", ApiRouter::HttpBinding::Query, ApiRouter::RouteMatch::Exact, true, 200},
+      {Api::Method::Get, "/api/auth", ApiRouter::HttpBinding::NoBody, ApiRouter::RouteMatch::Exact, false, 200},
+      {Api::Method::Post, "/api/auth/login", ApiRouter::HttpBinding::JsonBody, ApiRouter::RouteMatch::Exact, false, 400},
+      {Api::Method::Post, "/api/auth/verify", ApiRouter::HttpBinding::JsonBody, ApiRouter::RouteMatch::Exact, false, 400},
+      {Api::Method::Get, "/api/auth/session", ApiRouter::HttpBinding::NoBody, ApiRouter::RouteMatch::Exact, true, 200},
+      {Api::Method::Post, "/api/auth/logout", ApiRouter::HttpBinding::NoBody, ApiRouter::RouteMatch::Exact, true, 200},
+      {Api::Method::Put, "/api/auth/password", ApiRouter::HttpBinding::JsonBody, ApiRouter::RouteMatch::Exact, true, 400},
+      {Api::Method::Get, "/api/wifi", ApiRouter::HttpBinding::NoBody, ApiRouter::RouteMatch::Exact, false, 200},
+      {Api::Method::Put, "/api/wifi", ApiRouter::HttpBinding::JsonBody, ApiRouter::RouteMatch::Exact, true, 400},
+      {Api::Method::Get, "/api/wifi/scan", ApiRouter::HttpBinding::NoBody, ApiRouter::RouteMatch::Exact, true, 200},
+      {Api::Method::Post, "/api/wifi/connect", ApiRouter::HttpBinding::JsonBody, ApiRouter::RouteMatch::Exact, true, 400},
+      {Api::Method::Get, "/api/wifi/connect", ApiRouter::HttpBinding::NoBody, ApiRouter::RouteMatch::Exact, true, 200},
+      {Api::Method::Post, "/api/wifi/reconnect", ApiRouter::HttpBinding::NoBody, ApiRouter::RouteMatch::Exact, true, 200},
+      {Api::Method::Put, "/api/system", ApiRouter::HttpBinding::JsonBody, ApiRouter::RouteMatch::Exact, true, 400},
+      {Api::Method::Post, "/api/system/reset", ApiRouter::HttpBinding::NoBody, ApiRouter::RouteMatch::Exact, true, 200},
+      {Api::Method::Post, "/api/system/reset/settings", ApiRouter::HttpBinding::NoBody, ApiRouter::RouteMatch::Exact, true, 200},
+      {Api::Method::Post, "/api/system/reset/data", ApiRouter::HttpBinding::NoBody, ApiRouter::RouteMatch::Exact, true, 200},
+      {Api::Method::Get, "/api/storage/files/{name}", ApiRouter::HttpBinding::RawDownload, ApiRouter::RouteMatch::UserFile, true, 404},
+      {Api::Method::Put, "/api/storage/files/{name}", ApiRouter::HttpBinding::RawUpload, ApiRouter::RouteMatch::UserFile, true, 404},
+      {Api::Method::Delete, "/api/storage/files/{name}", ApiRouter::HttpBinding::Query, ApiRouter::RouteMatch::UserFile, true, 200},
   };
 
   const size_t expectedRouteCount = sizeof(routes) / sizeof(routes[0]);
@@ -102,16 +106,22 @@ void testExactRouteAuthorizationMatrix() {
            "route table path must match the authorization matrix");
     expect(info.httpBinding == route.httpBinding,
            "route table HTTP binding must match the adapter matrix");
+    expect(info.routeMatch == route.routeMatch,
+           "route table matcher must match the route matrix");
     expect(info.authRequired == route.protectedRoute,
            "route table authorization must match the expected policy");
 
+    const char *requestPath =
+        route.routeMatch == ApiRouter::RouteMatch::Exact
+            ? route.path
+            : "/api/storage/files/a.txt";
     RouterFixture fixture;
     Api::Response missing = fixture.router.dispatch(
-        requestFor(route.method, route.path));
+        requestFor(route.method, requestPath));
     Api::Response invalid = fixture.router.dispatch(
-        requestFor(route.method, route.path, "invalid-token"));
+        requestFor(route.method, requestPath, "invalid-token"));
     Api::Response valid = fixture.router.dispatch(
-        requestFor(route.method, route.path, "valid-token"));
+        requestFor(route.method, requestPath, "valid-token"));
 
     if (route.protectedRoute) {
       expect(missing.statusCode == 401,
@@ -199,7 +209,9 @@ void testDynamicFileAuthorizationAndTransport() {
   download = fixture.router.prepareFileDownload(
       "valid-token", "/api/storage/files/a.txt", "");
   expect(download.ready && download.response.statusCode == 200 &&
-             download.sessionId == 42 && fixture.userData.downloadBeginCount == 1,
+             download.sessionId == 42 &&
+             std::string(download.name) == "a.txt" &&
+             fixture.userData.downloadBeginCount == 1,
          "authorized download preparation must open a storage session");
 
   upload = fixture.router.prepareFileUpload(

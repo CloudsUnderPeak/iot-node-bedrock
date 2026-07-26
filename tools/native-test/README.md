@@ -19,8 +19,8 @@ from `contract_checks.py`.
 - Fixed-size subsystem registry start order, startup readiness, and dynamic health lifecycle
 - User-file list query, response ownership, upload/delete shape, and storage error mapping
 - Actual Auth/System/Wi-Fi endpoint failure paths with fake config, auth, Wi-Fi, and runtime dependencies
-- Declarative metadata and runtime authorization matrix for every exact ApiRouter route, plus dynamic user-file upload/download/delete paths
-- Exact/dynamic route parity between `ApiRouter` and HTTP registrations, including parent-route shadow protection
+- Static catalogue metadata and runtime authorization matrix for every exact and dynamic ApiRouter route
+- Metadata-driven HTTP registration, including exact parent routes and dynamic user-file matcher bindings
 
 ## Requirements
 

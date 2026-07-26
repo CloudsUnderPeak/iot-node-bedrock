@@ -54,7 +54,8 @@ Result ApiServer::begin(WifiManager *wifiManager,
   wifiManager_ = wifiManager;
   assets_ = assets;
   router_ = router;
-  registerRoutes();
+  const Result routesResult = registerRoutes();
+  if (!routesResult.ok()) return routesResult;
   server_.begin();
   started_ = true;
   return okResult();
@@ -64,7 +65,7 @@ bool ApiServer::started() const {
   return started_;
 }
 
-void ApiServer::registerRoutes() {
+Result ApiServer::registerRoutes() {
   const ArBodyHandlerFunction jsonBody =
       [this](AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {
         bufferJsonBody(request, data, len, index, total);
@@ -73,42 +74,103 @@ void ApiServer::registerRoutes() {
       [this](AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {
         bufferFileUpload(request, data, len, index, total);
       };
-  server_.on("/api/alive", HTTP_GET, [this](AsyncWebServerRequest *request) { dispatchNoBody(request, Api::Method::Get); });
-  server_.on("/api/device", HTTP_GET, [this](AsyncWebServerRequest *request) { dispatchNoBody(request, Api::Method::Get); });
-  server_.on("/api/web", HTTP_GET, [this](AsyncWebServerRequest *request) { dispatchNoBody(request, Api::Method::Get); });
-  server_.on("/api/wifi", HTTP_GET, [this](AsyncWebServerRequest *request) { dispatchNoBody(request, Api::Method::Get); });
-  server_.on("/api/wifi", HTTP_PUT, [this](AsyncWebServerRequest *request) { dispatchJson(request, Api::Method::Put); }, nullptr, jsonBody);
-  server_.on("/api/wifi/scan", HTTP_GET, [this](AsyncWebServerRequest *request) { dispatchNoBody(request, Api::Method::Get); });
-  server_.on("/api/wifi/connect", HTTP_POST, [this](AsyncWebServerRequest *request) { dispatchJson(request, Api::Method::Post); }, nullptr, jsonBody);
-  server_.on("/api/wifi/connect", HTTP_GET, [this](AsyncWebServerRequest *request) { dispatchNoBody(request, Api::Method::Get); });
-  server_.on("/api/auth", HTTP_GET, [this](AsyncWebServerRequest *request) { dispatchNoBody(request, Api::Method::Get); });
-  server_.on("/api/auth/login", HTTP_POST, [this](AsyncWebServerRequest *request) { dispatchJson(request, Api::Method::Post); }, nullptr, jsonBody);
-  server_.on("/api/auth/verify", HTTP_POST, [this](AsyncWebServerRequest *request) { dispatchJson(request, Api::Method::Post); }, nullptr, jsonBody);
-  server_.on("/api/auth/session", HTTP_GET, [this](AsyncWebServerRequest *request) { dispatchNoBody(request, Api::Method::Get); });
-  server_.on("/api/auth/logout", HTTP_POST, [this](AsyncWebServerRequest *request) { dispatchNoBody(request, Api::Method::Post); });
-  server_.on("/api/auth/password", HTTP_PUT, [this](AsyncWebServerRequest *request) { dispatchJson(request, Api::Method::Put); }, nullptr, jsonBody);
-  server_.on("/api/wifi/reconnect", HTTP_POST, [this](AsyncWebServerRequest *request) { dispatchNoBody(request, Api::Method::Post); });
-  server_.on("/api/system/reset", HTTP_POST, [this](AsyncWebServerRequest *request) { dispatchNoBody(request, Api::Method::Post); });
-  server_.on("/api/system/reset/settings", HTTP_POST, [this](AsyncWebServerRequest *request) { dispatchNoBody(request, Api::Method::Post); });
-  server_.on("/api/system/reset/data", HTTP_POST, [this](AsyncWebServerRequest *request) { dispatchNoBody(request, Api::Method::Post); });
-  server_.on("/api/system", HTTP_PUT, [this](AsyncWebServerRequest *request) { dispatchJson(request, Api::Method::Put); }, nullptr, jsonBody);
-  // Use an exact matcher so this capacity route cannot shadow the streaming
-  // GET handler registered for /api/storage/files/<name>.
-  server_.on(AsyncURIMatcher::exact("/api/storage"), HTTP_GET,
-             [this](AsyncWebServerRequest *request) { dispatchNoBody(request, Api::Method::Get); });
-  server_.on(AsyncURIMatcher::exact("/api/storage/files"), HTTP_GET,
-             [this](AsyncWebServerRequest *request) { dispatchFileList(request); });
-  server_.on(AsyncURIMatcher::dir("/api/storage/files"), HTTP_GET,
-             [this](AsyncWebServerRequest *request) { handleFileDownload(request); });
-  server_.on(AsyncURIMatcher::dir("/api/storage/files"), HTTP_PUT,
-             [this](AsyncWebServerRequest *request) { handleFileUpload(request); },
-             nullptr, fileBody);
-  server_.on(AsyncURIMatcher::dir("/api/storage/files"), HTTP_DELETE,
-             [this](AsyncWebServerRequest *request) { dispatchFileDelete(request); });
+
+  for (size_t index = 0; index < ApiRouter::routeCount(); ++index) {
+    ApiRouter::RouteInfo route;
+    if (!ApiRouter::routeInfo(index, route)) {
+      return invalidInput("failed to read API route metadata");
+    }
+
+    WebRequestMethodComposite httpMethod = HTTP_ANY;
+    switch (route.method) {
+      case Api::Method::Get:
+        httpMethod = HTTP_GET;
+        break;
+      case Api::Method::Post:
+        httpMethod = HTTP_POST;
+        break;
+      case Api::Method::Put:
+        httpMethod = HTTP_PUT;
+        break;
+      case Api::Method::Delete:
+        httpMethod = HTTP_DELETE;
+        break;
+      case Api::Method::Unknown:
+        return invalidInput("API route has unsupported method");
+    }
+
+    AsyncURIMatcher matcher;
+    if (route.routeMatch == ApiRouter::RouteMatch::Exact) {
+      matcher = AsyncURIMatcher::exact(route.path);
+    } else if (route.routeMatch == ApiRouter::RouteMatch::UserFile) {
+      constexpr const char *kParameterSuffix = "/{name}";
+      const size_t pathLength = strlen(route.path);
+      const size_t suffixLength = strlen(kParameterSuffix);
+      if (pathLength <= suffixLength ||
+          strcmp(route.path + pathLength - suffixLength, kParameterSuffix) != 0) {
+        return invalidInput("dynamic API route has invalid path pattern");
+      }
+      String directory(route.path);
+      directory.remove(pathLength - suffixLength);
+      matcher = AsyncURIMatcher::dir(directory);
+    } else {
+      return invalidInput("API route has unsupported matcher");
+    }
+
+    const Api::Method method = route.method;
+    switch (route.httpBinding) {
+      case ApiRouter::HttpBinding::NoBody:
+        server_.on(
+            matcher,
+            httpMethod,
+            [this, method](AsyncWebServerRequest *request) {
+              dispatchNoBody(request, method);
+            });
+        break;
+      case ApiRouter::HttpBinding::JsonBody:
+        server_.on(
+            matcher,
+            httpMethod,
+            [this, method](AsyncWebServerRequest *request) {
+              dispatchJson(request, method);
+            },
+            nullptr,
+            jsonBody);
+        break;
+      case ApiRouter::HttpBinding::Query:
+        server_.on(
+            matcher,
+            httpMethod,
+            [this, method](AsyncWebServerRequest *request) {
+              dispatchQuery(request, method);
+            });
+        break;
+      case ApiRouter::HttpBinding::RawUpload:
+        server_.on(
+            matcher,
+            httpMethod,
+            [this](AsyncWebServerRequest *request) {
+              handleFileUpload(request);
+            },
+            nullptr,
+            fileBody);
+        break;
+      case ApiRouter::HttpBinding::RawDownload:
+        server_.on(
+            matcher,
+            httpMethod,
+            [this](AsyncWebServerRequest *request) {
+              handleFileDownload(request);
+            });
+        break;
+    }
+  }
+
   server_.on("/", HTTP_GET, [this](AsyncWebServerRequest *request) { handleIndex(request); });
   server_.on("/index.html", HTTP_GET, [this](AsyncWebServerRequest *request) { handleIndex(request); });
 
   server_.onNotFound([this](AsyncWebServerRequest *request) { handleNotFound(request); });
+  return okResult();
 }
 
 void ApiServer::dispatchNoBody(AsyncWebServerRequest *request, Api::Method method) {
@@ -123,22 +185,11 @@ void ApiServer::dispatchNoBody(AsyncWebServerRequest *request, Api::Method metho
   sendApiResponse(request, router_->dispatch(apiRequest));
 }
 
-void ApiServer::dispatchFileList(AsyncWebServerRequest *request) {
+void ApiServer::dispatchQuery(AsyncWebServerRequest *request,
+                              Api::Method method) {
   const String path = request->url();
   Api::Request apiRequest;
-  apiRequest.method = Api::Method::Get;
-  apiRequest.path = path.c_str();
-  apiRequest.hasBody = request->contentLength() != 0;
-  apiRequest.transport = Api::Transport::Http;
-  apiRequest.token = bearerTokenFromRequest(request);
-  populateQuery(request, apiRequest);
-  sendApiResponse(request, router_->dispatch(apiRequest));
-}
-
-void ApiServer::dispatchFileDelete(AsyncWebServerRequest *request) {
-  const String path = request->url();
-  Api::Request apiRequest;
-  apiRequest.method = Api::Method::Delete;
+  apiRequest.method = method;
   apiRequest.path = path.c_str();
   apiRequest.hasBody = request->contentLength() != 0;
   apiRequest.transport = Api::Transport::Http;
@@ -301,9 +352,8 @@ void ApiServer::handleFileDownload(AsyncWebServerRequest *request) {
     return;
   }
 
-  constexpr const char *kPrefix = "/api/storage/files/";
-  const char *name = path.c_str() + strlen(kPrefix);
-  const UserFilePolicy::MediaPolicy media = UserFilePolicy::mediaPolicyForName(name);
+  const UserFilePolicy::MediaPolicy media =
+      UserFilePolicy::mediaPolicyForName(start.name);
   const uint32_t sessionId = start.sessionId;
   // A zero-length callback response never asks its filler for data, so release
   // the storage gate here instead of waiting for a client disconnect.
@@ -321,7 +371,7 @@ void ApiServer::handleFileDownload(AsyncWebServerRequest *request) {
   response->addHeader("Cache-Control", "no-store");
   response->addHeader("X-Content-Type-Options", "nosniff");
   String disposition = media.inlineDisposition ? "inline; filename=\"" : "attachment; filename=\"";
-  disposition += name;
+  disposition += start.name;
   disposition += '"';
   response->addHeader("Content-Disposition", disposition);
   if (start.contentLength == 0) response->addHeader("Content-Length", "0");

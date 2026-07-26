@@ -9,80 +9,29 @@ wifi_manager = (project / "src/modules/wifi/WifiManager.cpp").read_text()
 wifi_driver = (project / "src/modules/wifi/ArduinoWifiDriver.cpp").read_text()
 main = (project / "src/main.cpp").read_text()
 
-route_entries = re.findall(
-    r'\{Api::Method::(Get|Post|Put|Delete),\s*"([^"]+)",\s*'
-    r'&ApiRouter::\w+(?:,\s*HttpBinding::\w+)?'
-    r'(?:,\s*(RouteAccess::Public))?\s*\}',
-    router,
-)
-router_routes = {
-    (method.upper(), path)
-    for method, path, _ in route_entries
-}
-public_router_routes = {
-    (method.upper(), path)
-    for method, path, access in route_entries
-    if access
-}
-server_routes = {
-    (method, path)
-    for path, method in re.findall(
-        r'server_\.on\("([^"]+)",\s*HTTP_(GET|POST|PUT|DELETE)',
-        server,
-    )
-    if path.startswith("/api/") or path == "/api/auth" or path == "/api/wifi" or path == "/api/system"
-}
-server_routes.update({
-    (method, path)
-    for path, method in re.findall(
-        r'server_\.on\(AsyncURIMatcher::exact\("([^"]+)"\),\s*HTTP_(GET|POST|PUT|DELETE)',
-        server,
-    )
-})
-
-if router_routes != server_routes:
-    print("Router/HTTP route mismatch", file=sys.stderr)
-    print("Only in router:", sorted(router_routes - server_routes), file=sys.stderr)
-    print("Only in HTTP server:", sorted(server_routes - router_routes), file=sys.stderr)
-    raise SystemExit(1)
-if len(router_routes) != 21:
-    print(f"Expected 21 exact API routes, found {len(router_routes)}", file=sys.stderr)
-    raise SystemExit(1)
-expected_public_routes = {
-    ("GET", "/api/alive"),
-    ("GET", "/api/device"),
-    ("GET", "/api/web"),
-    ("GET", "/api/storage"),
-    ("GET", "/api/auth"),
-    ("POST", "/api/auth/login"),
-    ("POST", "/api/auth/verify"),
-    ("GET", "/api/wifi"),
-}
-if public_router_routes != expected_public_routes:
-    print("Declarative Router public exceptions do not match the API contract", file=sys.stderr)
-    print("Unexpected public:", sorted(public_router_routes - expected_public_routes), file=sys.stderr)
-    print("Missing public:", sorted(expected_public_routes - public_router_routes), file=sys.stderr)
-    raise SystemExit(1)
 router_header = (project / "src/api/ApiRouter.h").read_text()
 if "RouteAccess access = RouteAccess::Protected" not in router_header:
     print("Router entries must default to protected access", file=sys.stderr)
     raise SystemExit(1)
-
-dynamic_file_routes = {
-    method
-    for method in re.findall(
-        r'server_\.on\(AsyncURIMatcher::dir\("/api/storage/files"\),\s*HTTP_(GET|PUT|DELETE)',
-        server,
-    )
-}
-if dynamic_file_routes != {"GET", "PUT", "DELETE"}:
-    print("HTTP server is missing dynamic user-file methods", file=sys.stderr)
+if re.search(r'server_\.on\([^\\n]*"/api(?:/|")', server):
+    print("HTTP adapter must not duplicate literal API route registrations", file=sys.stderr)
     raise SystemExit(1)
-if 'AsyncURIMatcher::exact("/api/storage")' not in server:
-    print("Parent storage GET route must be exact so it cannot shadow file downloads", file=sys.stderr)
-    raise SystemExit(1)
+for required in (
+    "ApiRouter::routeCount()",
+    "ApiRouter::routeInfo(index, route)",
+    "AsyncURIMatcher::exact(route.path)",
+    "AsyncURIMatcher::dir(directory)",
+    "case ApiRouter::HttpBinding::NoBody:",
+    "case ApiRouter::HttpBinding::JsonBody:",
+    "case ApiRouter::HttpBinding::Query:",
+    "case ApiRouter::HttpBinding::RawUpload:",
+    "case ApiRouter::HttpBinding::RawDownload:",
+):
+    if required not in server:
+        print(f"HTTP adapter is not driven by route metadata: {required}", file=sys.stderr)
+        raise SystemExit(1)
 
-print("API Router/HTTP route parity tests passed")
+print("API route catalogue/HTTP registration contract tests passed")
 
 if "Subsystem subsystems[]" not in main:
     print("main.cpp must declare one ordered subsystem registry", file=sys.stderr)

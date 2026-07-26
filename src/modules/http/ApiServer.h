@@ -25,10 +25,9 @@ class ApiServer {
   ApiRouter *router_ = nullptr;
   bool started_ = false;
 
-  void registerRoutes();
+  Result registerRoutes();
   void dispatchNoBody(AsyncWebServerRequest *request, Api::Method method);
-  void dispatchFileList(AsyncWebServerRequest *request);
-  void dispatchFileDelete(AsyncWebServerRequest *request);
+  void dispatchQuery(AsyncWebServerRequest *request, Api::Method method);
   void dispatchJson(AsyncWebServerRequest *request, Api::Method method);
   void bufferJsonBody(AsyncWebServerRequest *request,
                       uint8_t *data,

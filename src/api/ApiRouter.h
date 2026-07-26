@@ -32,6 +32,11 @@ struct ApiRouterDeps {
 // Lists every REST/serial URL and delegates directly to the matching endpoint.
 class ApiRouter {
  public:
+  enum class RouteMatch : uint8_t {
+    Exact,
+    UserFile,
+  };
+
   enum class HttpBinding : uint8_t {
     NoBody,
     JsonBody,
@@ -44,6 +49,7 @@ class ApiRouter {
     Api::Method method = Api::Method::Get;
     const char *path = "";
     HttpBinding httpBinding = HttpBinding::NoBody;
+    RouteMatch routeMatch = RouteMatch::Exact;
     bool authRequired = true;
   };
 
@@ -57,6 +63,7 @@ class ApiRouter {
   struct FileDownloadStart {
     bool ready = false;
     uint32_t sessionId = 0;
+    char name[UserFilePolicy::kMaxFilenameBytes + 1]{};
     size_t fileSize = 0;
     size_t rangeStart = 0;
     size_t contentLength = 0;
@@ -91,13 +98,17 @@ class ApiRouter {
     Public,
   };
 
-  using RouteHandler = Api::Response (ApiRouter::*)(const Api::Request &);
+  using RouteHandler = Api::Response (*)(
+      ApiRouter &router,
+      const Api::Request &request,
+      const char *parameter);
 
   struct Route {
     Api::Method method;
     const char *path;
     RouteHandler handler;
     HttpBinding httpBinding = HttpBinding::NoBody;
+    RouteMatch routeMatch = RouteMatch::Exact;
     RouteAccess access = RouteAccess::Protected;
   };
 
@@ -118,30 +129,14 @@ class ApiRouter {
 
   static const Route kRoutes_[];
 
+  static bool routeMatches(const Route &route,
+                           const Api::Request &request,
+                           char *parameter,
+                           size_t parameterSize);
   bool authorized(const Api::Request &request) const;
   bool authorized(const String &token) const;
-  Api::Response handleAlive(const Api::Request &request);
-  Api::Response handleDevice(const Api::Request &request);
-  Api::Response handleWeb(const Api::Request &request);
-  Api::Response handleStorage(const Api::Request &request);
-  Api::Response handleFileList(const Api::Request &request);
-  Api::Response handleAuthInfo(const Api::Request &request);
-  Api::Response handleAuthLogin(const Api::Request &request);
-  Api::Response handleAuthVerify(const Api::Request &request);
-  Api::Response handleAuthSession(const Api::Request &request);
-  Api::Response handleAuthLogout(const Api::Request &request);
-  Api::Response handleAuthPassword(const Api::Request &request);
-  Api::Response handleWifiGet(const Api::Request &request);
-  Api::Response handleWifiUpdate(const Api::Request &request);
-  Api::Response handleWifiScan(const Api::Request &request);
-  Api::Response handleWifiConnect(const Api::Request &request);
-  Api::Response handleWifiConnectionStatus(const Api::Request &request);
-  Api::Response handleWifiReconnect(const Api::Request &request);
-  Api::Response handleSystemUpdate(const Api::Request &request);
-  Api::Response handleSystemResetAll(const Api::Request &request);
-  Api::Response handleSystemResetSettings(const Api::Request &request);
-  Api::Response handleSystemResetData(const Api::Request &request);
   StreamingFileRequest prepareStreamingFileRequest(
+      Api::Method method,
       const String &token,
       const char *path) const;
   static Api::Response fileStorageError(
